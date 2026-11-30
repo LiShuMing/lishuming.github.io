@@ -1,7 +1,7 @@
 ---
 title: "【源码】OpenAI Codex：源码理解、实验与 develop 笔记"
 date: 2026-08-22T00:00:00+08:00
-lastmod: 2026-10-07T00:00:00+08:00
+lastmod: 2026-11-27T00:00:00+08:00
 categories:
   - AI Engineering
 tags:
@@ -35,9 +35,9 @@ math: false
 
 ### 1. 为什么连进程内的 TUI 和 `exec` 都要绕道 App Server？
 
-打开 `codex-rs`（当前 Cargo Workspace 已从早期的 61 个主要目录拆细至 135 个成员 Crate，仓库自身的 `AGENTS.md` 甚至专门叮嘱贡献者“克制往 `codex-core` 里塞新代码的冲动”），程序总入口 `codex-rs/cli/src/main.rs` 是一个典型的 Unix 多工具分发器：启动时先经 `arg0_dispatch_or_else` 检查 `argv[0]`——同一个二进制既能化身为 Linux 沙箱辅助进程或 `apply-patch` 内部助手，也能正常按 Clap 子命令分发到默认交互界面 `codex-tui`、非交互批处理 `codex-exec`、`app-server`、`mcp-server` 或 `sandbox/debug` 诊断工具。
+打开 `codex-rs`（Cargo Workspace 在写稿基线 `422239eb` 上有 135 个成员 Crate，复核到 `822e58cc` 时增至 156 个；仓库在 2026-09-30 之前的 `AGENTS.md` 曾专门叮嘱贡献者“克制往 `codex-core` 里塞新代码的冲动”，该文件后来被 #49713 删除，只能从历史提交里读到），程序总入口 `codex-rs/cli/src/main.rs` 是一个典型的 Unix 多工具分发器：启动时先经 `arg0_dispatch_or_else` 检查 `argv[0]`——同一个二进制既能化身为 Linux 沙箱辅助进程或 `apply-patch` 内部助手，也能正常按 Clap 子命令分发到默认交互界面 `codex-tui`、非交互批处理 `codex-exec`、`app-server`、`mcp-server` 或 `sandbox/debug` 诊断工具。
 
-顺着 `codex exec "解释这个仓库"` 往里追，最让人眼前一亮的设计就浮出水面了：**TUI 并不是系统的中心，App Server 也绝不只是给外部 VS Code 插件准备的旁路服务。** 无论是 `codex-exec` 还是 `codex-tui`（见 `tui/src/app_server_session.rs`），都会通过共享的 `InProcessAppServerClient` 在进程内拉起一套完整的 App Server，统一发送 `ClientRequest::ThreadStart` 与 `ClientRequest::TurnStart`，再持续消费 `ServerNotification` 事件流直至收到 `TurnCompleted`。
+顺着 `codex exec "解释这个仓库"` 往里追，最让人眼前一亮的设计就浮出水面了：**TUI 并不是系统的中心，App Server 也绝不只是给外部 VS Code 插件准备的旁路服务。** `codex-exec` 走进程内路径：通过 `InProcessAppServerClient` 在进程内拉起 App Server（`exec/src/lib.rs:1022`）。`codex-tui` 在默认的 `Embedded` 模式下同样如此（`tui/src/lib.rs:301-315, 567`），2026-09 之后又增加了连本地 daemon 的 `LocalDaemon` 与远端 `Remote` 两种目标（`tui/src/lib.rs:321-330`、`tui/src/app_server_connection.rs`），是否默认走 daemon 取决于启动时能否发现 daemon socket（`tui/src/lib.rs:1039`）。两条路径统一发送 `thread/start` 与 `turn/start`（`TurnStartParams`），再持续消费 `ServerNotification` 事件流直至收到 `TurnCompletedNotification`。
 
 `app-server-client` 在进程内走零序列化的强类型通道（Typed Channel），跨进程时才切换为 JSON-RPC / WebSocket，但两边严格遵守同一套请求、响应与通知契约。初看似乎比“TUI 直接调 `codex-core` 函数”多绕了一层，细想却像极了成熟数据库把 SQL 前端、RPC 协议与底层执行引擎的契约钉死在一起：
 
@@ -56,7 +56,7 @@ math: false
 
 1. **内层采样-工具循环（`run_turn`）**：每轮先检查上下文长度并在逼近阈值时触发自动压缩（Compaction），解析当前所需的 Skills、插件与环境状态片段（`WorldState` 仅在发生变动时追加差异补丁），随后复用同一个 `ModelClientSession` 发起流式采样。如果模型发起了工具调用，运行时执行完工具后将输出按序塞回下一轮采样请求；只有当模型仅返回最终助手回复、运行期间队列里没有新塞入的用户补充输入（Pending Input），且停止钩子（Stop Hook）未要求续跑时，内层循环才真正 `break`。
 2. **外层输入排空循环（`RegularTask::run`）**：这正是“Agent 干活中途用户插话”不乱套的秘诀。用户在终端补敲的一句话并不会去硬改半空中的网络包，而是投递进信箱队列；等当前采样步安全落地或内层 `run_turn` 收尾时，外层循环发现信箱非空，立刻无缝衔接拉起下一轮修正采样。
-3. **读写锁准入的保序并发工具执行**：当模型在单次响应里声明 `parallel_tool_calls` 并发调起多个工具时，`ToolCallRuntime`（见 `core/src/tools/parallel.rs`）并没有鲁莽地直接 `join_all`。它用一把异步读写锁做并发准入：纯只读、无副作用的工具处理器拿**读锁**并行齐飞；涉及 Shell 状态变更、人工审批或有状态外部连接的工具拿**写锁**独占互斥；所有任务统一装进 `FuturesOrdered`，无论底层谁先跑完，最终写回历史记录的顺序严格对齐模型发起调用的原始次序。
+3. **读写锁准入的保序并发工具执行**：当模型在单次响应里声明 `parallel_tool_calls` 并发调起多个工具时，`ToolCallRuntime`（`core/src/tools/parallel.rs`）并没有鲁莽地直接 `join_all`。它用一把异步读写锁做并发准入：路由表标记为可并行的工具拿**读锁**并行齐飞，其余工具拿**写锁**独占互斥（`parallel.rs:205-208`；依据是工具注册时声明的 `tool_supports_parallel`，不是运行期猜副作用）。保序由上层负责：`session/turn.rs` 把每个工具调用包装成 future 压进 `FuturesOrdered`（`turn.rs:2586`），`drain_in_flight` 按入队顺序逐个取回并写进会话历史（`turn.rs:2472`）——无论底层谁先跑完，回写次序都与模型发起的原始次序一致。
 
 ### 3. 有界背压遇上反向请求：用一小段进程内无界队列破除死锁
 
@@ -102,7 +102,7 @@ math: false
 
 这两者缺一不可：如果只留 SQLite 摘要表，恢复长会话时就丢掉了拼装精确 Prompt 所需的事件先后次序与压缩断点；如果只留满地 JSONL 文件，每次打开侧边栏渲染历史会话列表就得全盘扫描解析文本。源码还专门在记录下用户提问、即将发出首轮模型请求前埋下了 `PersistContext::TurnStart` 落盘点——哪怕进程在等待网络响应的半途崩溃，重启后依然能准确知晓“哪一轮提问已经发起但尚未完成”。
 
-至于 Skills、Plugins、Apps 与 MCP 等外围扩展机制，本质上也是沿着同一套协议管道接入：Skills 负责按需向模型注入本地工作流规范，MCP Client 将外部工具与资源挂载进当前会话的路由表（反向的 `codex-mcp-server` 则把 Codex 自身包装成工具暴露给其他宿主），Plugins 再把上述能力打包成可分发安装单元——所有外部调用最终都统一转化为受审批和沙箱管辖的标准 `Item / Event`。
+至于 Skills、Plugins、Apps 与 MCP 等外围扩展机制，走的是同一套协议管道：Skills 负责按需向模型注入本地工作流规范，MCP Client 将外部工具与资源挂载进当前会话的路由表（反向的 `codex-mcp-server` 则把 Codex 自身包装成工具暴露给其他宿主），Plugins 再把上述能力打包成可分发安装单元——所有外部调用最终都转化为受审批和沙箱管辖的标准 `Item / Event`。
 
 ---
 
@@ -110,7 +110,7 @@ math: false
 
 纸上读完架构，必须拉起编译器跑通最小验证闭环，才算真正摸准了工程脉搏。我在本机 WSL2 环境下对仓库做了三步递进实测：
 
-第一步，**对齐工具链解析 135 个 Crate 的依赖拓扑**。仓库 `rust-toolchain` 锁定的是 `1.93.0`，而我机器上已装好的是 `1.94.0`；直接裸跑 `cargo` 时，`rustup` 试图联网下载 `1.93.0` 并往 `~/.rustup/tmp` 写临时文件，当场被受限环境拦下。显式指定本机已有工具链后，Workspace 元数据一次解析成功：
+第一步，**对齐工具链解析 135 个 Crate 的依赖拓扑**。仓库 `rust-toolchain` 锁定的是 `1.95.0`，而我机器上已装好的是 `1.94.0`；直接裸跑 `cargo` 时，`rustup` 试图联网下载 `1.95.0` 并往 `~/.rustup/tmp` 写临时文件，当场被受限环境拦下。显式指定本机已有工具链后，Workspace 元数据一次解析成功：
 
 ```bash
 RUSTUP_TOOLCHAIN=1.94.0 cargo metadata --no-deps --format-version 1
@@ -150,21 +150,54 @@ test result: ok. 140 passed; 0 failed; finished in 0.06s
 1. **多工具二进制入口**：`codex-rs/cli/src/main.rs`
 2. **最精简的无头客户端**：`codex-rs/exec/src/lib.rs` 与 `event_processor*.rs`
 3. **进程内/外共享控制面客户端**：`codex-rs/app-server-client/src/lib.rs`
-4. **App Server 会话编排**：`codex-rs/app-server/src/message_processor.rs` 与 `codex_message_processor.rs`
-5. **内外双层协议契约**：`codex-rs/protocol/src/protocol.rs` 与 `app-server-protocol/src/protocol/v2.rs`
+4. **App Server 会话编排**：`codex-rs/app-server/src/message_processor.rs` 与 `request_processors/`（按域拆分的处理器目录）
+5. **内外双层协议契约**：`codex-rs/protocol/src/protocol.rs` 与 `app-server-protocol/src/protocol/v2/`（`thread.rs`、`turn.rs`、`shared.rs` 等）
 6. **核心会话与双层 Turn 循环**：`core/src/thread_manager.rs`、`codex_thread.rs`、`tasks/regular.rs`、`session/turn.rs`
-7. **并发工具路由与平台沙箱**：`core/src/tools/parallel.rs`、`core/src/exec.rs`、`sandboxing/`
+7. **并发工具路由与平台沙箱**：`core/src/tools/parallel.rs`、`core/src/exec.rs`，策略与平台实现在 `codex-sandboxing` crate（`sandboxing/src/{seatbelt,bwrap,landlock,windows,windows_mxc}.rs`），Linux 与 Windows 另有独立 crate `linux-sandbox`、`windows-sandbox-rs`
 8. **事件日志与索引双层存储**：`thread-store/`、`history/src/lib.rs`、`rollout/src/lib.rs`、`state/src/lib.rs`
 9. **终端交互状态消费端**：`tui/src/app_server_session.rs`、`app.rs`、`chatwidget.rs`
 
 ---
 
-## 五、源码基线与实验环境说明
+## 五、2026-11 复核记录
 
-本文架构拆解与源码路径交叉核对基于 `openai/codex` 仓库提交 [`d36a3ead`](https://github.com/openai/codex/tree/d36a3ead3c896d0552207763ef483262bce9ac73) 及远端主干 `422239eb`（早期本机编译与单测实验起跑于工作区快照 `343074d4`）。本机 WSL2 实验环境如下：
+> 复核锚点：`openai/codex` 提交 `822e58cc`（2026-10-06）。本机访问 GitHub 走代理返回 502，没有 fetch 更新；晚于这个快照的提交不在本次范围内。
+
+### 未变（逐条对照源码）
+
+- 多工具入口仍是 `arg0_dispatch_or_else`（`cli/src/main.rs:1034`），由 `argv[0]` 决定把自己运行成 TUI、exec、app-server、MCP server 还是沙箱辅助进程。
+- `codex exec` 仍通过 `InProcessAppServerClient` 在进程内启动 App Server（`exec/src/lib.rs:1022`）；请求是 `thread/start` / `turn/start`（`ThreadStartParams` / `TurnStartParams`），事件走 `ServerNotification`，收尾是 `TurnCompletedNotification`。
+- 进程内最后一段事件队列无界、命令队列与运行时保持有界（`app-server-client/src/lib.rs:16, 364-365`），与正文描述一致。
+- `ToolCallRuntime` 的读写锁仍在 `core/src/tools/parallel.rs:45-63`；拿读锁还是写锁由 `tool_supports_parallel` 决定（`:205-208`）。
+- `PersistContext::TurnStart` 仍在首轮模型请求前落盘（`core/src/session/turn.rs:374`）。
+- `SandboxPolicy`、`AskForApproval` 与 `external-sandbox` 变体仍在协议层（`protocol/src/protocol.rs:961, 1047, 1064`）；`workspace-write` 的 `network_access` 默认是 `false`，`TMPDIR` 与 `/tmp` 默认在可写根里。
+- 受保护元数据清单在 `protocol/src/permissions.rs:2347` 起：`.git`（含 worktree / submodule 的 gitdir 指针反解）、`.agents`、`.codex`，以及存在时的 `.aws`（AWS profile 可能触发凭据 helper 执行）。正文只列了前两个。
+- 双层持久化的骨架没换：`codex-rollout` 写 JSONL，`codex-state` 用 SQLite（`state/Cargo.toml` 依赖 `sqlx-sqlite`），`codex-thread-store` 是对外存储边界，`codex-history` 提供 `CompactedItem` 等记录类型。
+
+### 已变（相对于 `422239eb`）
+
+1. **规模**：成员 Crate 从 135 增至 156。`core/src` 下新增 `realtime_conversation/`、`guardian/`、`apps/`、`plugins/` 等目录；`app-server/src` 下新增 `code_mode_host.rs`、`external_agent_migration/`。这些只核到目录存在，没有展开机制，不当作正文结论。
+2. **TUI 的接入方式**：增加 `AppServerTarget::{LocalDaemon, Remote}`（`tui/src/lib.rs:321-330`）。`LocalDaemon` 走 Unix socket，`app_server_connection.rs` 用 `RemoteAppServerClient::connect_local_daemon`；`Embedded` 仍走 `InProcessAppServerClient`（`tui/src/lib.rs:301-315, 567`）。正文已把“进程内拉起”限定为默认 `Embedded` 模式。
+3. **约定文件移除**：`AGENTS.md`、`.codex/skills/`、`.codex/environments/` 于 2026-09-30 被 #49713 整体删除；正文关于 `AGENTS.md` 的那句话改成历史引述。
+
+### 修正（原稿在它自己的基线上就不准确）
+
+1. **工具链版本**：原稿两处写 `rust-toolchain` 锁定 `1.93.0`。实际该文件自 2026-05-26（#24684）起是 `1.95.0`，`d36a3ead`、`343074d4`、`422239eb`、`822e58cc` 四个快照一致。本机只装了 `1.94.0`，所以第三节的命令仍需 `RUSTUP_TOOLCHAIN=1.94.0` 覆盖；那次 `Read-only file system` 与版本号无关，结论不变。
+2. **保序的归属**：原稿把“按调用顺序回写”算在 `ToolCallRuntime`（`tools/parallel.rs`）头上。`FuturesOrdered` 实际在 `session/turn.rs`（自 2026-04 的 #18249 起），`parallel.rs` 只负责读写锁准入；正文已按真实分工改写。
+3. **三处源码路径**：`app-server-protocol/src/protocol/v2.rs` 与 `app-server/src/codex_message_processor.rs` 在 `d36a3ead` 上已经不存在（分别于 2026-05-05 #21251、2026-05-04 #20940 拆成 `protocol/v2/` 与 `request_processors/`）；沙箱的平台实现至少在 `d36a3ead` 上就已经在 `codex-sandboxing` crate（`sandboxing/src/bwrap.rs` 等），`core/src/sandboxing/` 只是适配层。第四节的阅读顺序已按 `822e58cc` 的布局改写。
+
+### 本次没做的
+
+- 没有重跑第三节的 `cargo test -p codex-protocol --lib`：本机没有 1.95.0，也不联网装工具链；“140 tests / 0.06s / 2m29s”仍是 2026-08 在 `343074d4` 上的记录。
+- 没有在真实终端验证 TUI 的 daemon 与远端路径，只读了连接代码。
+- 没有 fetch 上游，`822e58cc` 之后的提交未覆盖。
+
+## 六、源码基线与实验环境说明
+
+本文架构拆解与源码路径交叉核对基于 `openai/codex` 仓库提交 [`d36a3ead`](https://github.com/openai/codex/tree/d36a3ead3c896d0552207763ef483262bce9ac73) 及远端主干 `422239eb`（早期本机编译与单测实验起跑于工作区快照 `343074d4`）；2026-11 复核到 `822e58cc`（2026-10-06），差异见上一节。本机 WSL2 实验环境如下：
 
 | 环境项 | 本机配置状态 |
 | --- | --- |
 | **宿主内核与架构** | Linux `6.6.87.2-microsoft-standard-WSL2` (`x86_64`) |
-| **Rust 工具链** | 系统 `rustc 1.94.1` / `rustup` 已装 `1.94.0`（仓库声明 `1.93.0`） |
+| **Rust 工具链** | 系统 `rustc 1.94.1` / `rustup` 已装 `1.94.0`（仓库声明 `1.95.0`，自 2026-05-26 #24684 起） |
 | **辅助运行时** | Node.js `v24.14.0`（用于协议 Schema 对照；`just` / Bazel 未纳入本次最小单测路径） |
