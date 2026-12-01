@@ -12,21 +12,18 @@ tags:
   - 湖仓一体
 description: "基于 StarRocks 源码，系统分析 FE/BE 架构、CBO、MPP Pipeline、主键表、数据湖、物化视图与存算分离的实现原理。"
 draft: false
+toc: true
 ---
 
-StarRocks 将查询规划集中在 FE，把列式批处理和节点内调度放在 BE/CN，并通过不同存储路径承接内表与数据湖查询。性能取决于这些层如何共同减少扫描、数据搬运和等待，而不是由“实时 OLAP”这一产品定位保证。
-
-本文先明确 FE、BE/CN 与存储层的边界，再从表模型进入 SQL 规划和 Pipeline 执行，最后比较数据湖、物化视图（Materialized View）与 Shared-Data 的状态管理。阅读重点是调用路径、数据归属和失败边界；功能存在与目标负载获得收益需要分别验证。
+StarRocks 的核心架构取舍可以用一句话概括：**把查询规划与元数据协调集中在 Java 写的 FE，把全向量化列式计算与节点内 Pipeline 调度压在 C++ 写的 BE/CN，再通过统一执行层对接内表（Shared-Nothing / Shared-Data）与外部数据湖。** 一条分析 SQL 到底快不快，从来不由“实时 OLAP”的标签决定，而取决于这四层能否共同减少磁盘扫描、跨网 Shuffle 与线程阻塞等待。
 
 ![StarRocks 从 SQL 到存储的四层路径](/images/starrocks-architecture-flow.svg)
 
-图中把一条查询拆成四层：① FE 规划（`StmtExecutor` → RBO → Memo/CBO → 物理改写 → `PlanFragment`），② 调度与部署（`Coordinator` 生成 `ExecutionDAG`，经 Thrift 下发到 BE/CN），③ BE/CN 执行（`FragmentExecutor` → `FragmentContext` → `Pipeline` × DOP → 算子），④ 存储与外部数据（Shared-Nothing、Shared-Data、External Catalog）。箭头表示控制流或数据流，不是一次 RPC 的全部细节；多 Fragment 并行、Exchange 网络协议、失败重试、点查 ShortCircuit 和外部表扫描路径在图中省略，正文各节展开。
+顺着图中四层路径向下看：① FE 规划（`StmtExecutor` → RBO → Memo/CBO → 物理改写 → `PlanFragment`），② 调度部署（`Coordinator` 生成 `ExecutionDAG` 经 Thrift 下发），③ BE/CN 执行（`FragmentExecutor` → `Pipeline` × DOP → 算子），④ 存储底座（Shared-Nothing、Shared-Data 与 External Catalog）。下文围绕查询、数据与湖仓三条主线，结合源码拆解每一层的真实设计取舍（源码基线与上游路径迁移清单附于文末）。
 
 ## 一：StarRocks 概览
 
-StarRocks 通过列式存储（Columnar Storage）、批量执行和分布式计划组织分析查询；这些机制减少数据访问和逐行调用，但不能消除统计误差与数据倾斜（Data Skew）。
-
-内表与外表复用 SQL 与优化器，但存储代价不同：内表便于控制索引和布局；直接查询数据湖减少数据复制，却需要承担远程文件枚举、删除文件处理与缓存未命中的开销。
+StarRocks 通过列式存储（Columnar Storage）、批量向量化执行和分布式代价计划组织分析查询；内表与外表共享同一套 SQL 解析与 CBO 优化器，但物理代价边界完全不同：内表可以精准控制分桶、主键索引与冷热布局，而直查数据湖省下了数据导入，却必须承担远程文件枚举、Delete File 合并与缓存未命中的开销。
 
 ```text
 实时写入：Kafka / Flink ─┐
@@ -36,46 +33,6 @@ StarRocks 通过列式存储（Columnar Storage）、批量执行和分布式计
                                         └── 联邦查询 ──▶ Hive / Iceberg / Hudi
                                                         MySQL / Elasticsearch / ...
 ```
-
-### 源码分析基线与方法
-
-本文保留原有主题和材料，并使用本地 StarRocks 源码逐项核对。初版分析基线为 [StarRocks 源码提交 0fd27fd](https://github.com/StarRocks/starrocks/tree/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1)（2026-03-30）；2026-10 又在 f977b53（2026-09-22）上复核了一遍，两版之间源码树有过一次模块重排，类名、路径与功能状态的变化见下方的「2026-10 复核记录」。正文的调用链仍以初版基线为准，复核记录单独列出差异；产品版本、商业信息和 Benchmark 结论则可能随时间变化。
-
-阅读源码时采用三条主线：
-
-| 主线 | FE 入口 | BE/CN 入口 | 要回答的问题 |
-|------|---------|------------|----------------|
-| 查询 | `StmtExecutor` → `StatementPlanner` → `QueryOptimizer` | `FragmentExecutor` → `FragmentContext` → `PipelineDriver` | SQL 如何变成分布式执行任务？ |
-| 数据 | `OlapTable` → `Partition` → `MaterializedIndex` → `Tablet` | `Tablet` → `Rowset` → `Segment` → Page | 表模型怎样映射为物理文件和版本？ |
-| 湖仓 | `ConnectorMetadata`、`MvRewritePreprocessor`、`WarehouseManager` | Connector DataSource、Lake `TabletManager` | 外部数据、MV 与 Shared-Data 如何复用执行引擎？ |
-
-#### 2026-10 复核记录
-
-复核对象是本地 `~/xwork/starrocks` 的 f977b53（2026-09-22）。从 0fd27fd 到 f977b53，BE 侧 3156 个文件、+211904/−112057 行，FE 主代码 1336 个文件、+109398/−17293 行；这个规模主要来自目录拆分和新功能，不等于下文每条结论都发生了语义变化。以下只列与本文主题相关、且已逐项对照过源码的差异。
-
-**没有变的部分**。`StmtExecutor`、`StatementPlanner`、`QueryOptimizer`、`DefaultCoordinator` 的主调用链仍在；Pipeline 的 `Pipeline`/`PipelineDriver`/`GlobalDriverExecutor` 状态机、`CollectStatsStateEnum` 的 `BLOCK`/`PASSTHROUGH`/`ROUND_ROBIN` 三态、`JoinHashMapMethodType` 的枚举、`RuntimeFilterLayout` 的布局选择逻辑都没有改动。
-
-**源码路径与命名空间迁移**。这一版把 BE 的 `exec/pipeline` 拆成了几个模块，链接到旧路径的读者会 404：
-
-| 旧位置（0fd27fd） | 新位置（f977b53） |
-|---|---|
-| `be/src/exec/pipeline/fragment_executor.{h,cpp}`，`starrocks::pipeline::FragmentExecutor` | `be/src/orchestration/fragment_executor.{h,cpp}`，`starrocks::orchestration::FragmentExecutor` |
-| `be/src/exec/pipeline/fragment_context.*`、`pipeline.h`、`pipeline_driver.*` | `be/src/exec/runtime/`；旧 `exec/pipeline/fragment_context.h` 只保留 `#include` 兼容壳 |
-| `be/src/storage/runtime_range_pruner.hpp` | `be/src/compute_env/runtime_range_pruner.hpp` |
-| `be/src/exec/sort/merge_path.*` | `be/src/compute_env/sorting/merge_path.*` |
-| `fe/.../warehouse/WarehouseManager.java` | `fe/.../server/WarehouseManager.java` |
-| `be/src/storage/lake/lake_primary_index.*` | `be/src/storage/lake/lake_persistent_index.*` |
-
-**功能状态变化**。
-
-- Range Distribution 不再是“进行中”：Shared-Data 模式下 `Config.enable_range_distribution` 默认 `true`，未显式写 `DISTRIBUTED BY` 的表会选 Range Distribution；自动分裂/合并由 `TabletReshardJobMgr` 调度 `SplitTabletJob`/`MergeTabletJob`，目标 Tablet 大小 `tablet_reshard_target_size` 默认 10 GiB，单次最大分裂数 `tablet_reshard_max_split_count` 默认 1024。MV 侧的 Range Distribution 另有 `enable_mv_range_distribution`，默认 `false`。
-- SQL 内 AI 函数有了一条独立的优化与执行链路：`AIFunctionLoweringRule` 在谓词下推前把 AI 调用下沉为 `LogicalAIProjectOperator`，`AIFunctionPlacementValidator` 只允许 AI 调用作为 AI Project 的直接输出；`PushDownTopNBelowAIProjectRule`（受 `enable_ai_topn_pushdown` 控制）在排序键只依赖透传列时减少进入 AI 调用的行数，`ForceCTEReuseRule.forCallsMatching(AiFunctionExtractor::isAICall)` 避免同一调用在多个 CTE 引用间重复执行。BE 侧对应 `AISinkOperator`/`AISourceOperator` 与 `AIProjectProcessor`。
-- 增量物化视图的刷新与改写进一步分开：`IvmRewriter` 取代了 `RuleSet.TVR_REWRITE_RULES`；刷新处理器从 `BaseMVRefreshProcessor` 拆成 `MVRefreshProcessor` 及 `MVPCTRefreshProcessor`/`MVIVMRefreshProcessor`/`MVHybridRefreshProcessor`，由 `MVRefreshProcessorFactory` 按 `RefreshMode` 选择。`MvRewritePreprocessor` 对 `refresh_mode=INCREMENTAL` 或 `AUTO` 的 MV 直接拒绝查询改写，因此“增量刷新”不等于“可被透明改写”。
-- Runtime Min/Max 裁剪补充了一个正确性细节：`compute_env/runtime_range_pruner.hpp` 现在会把 `slot + c`、`slot - c`、`c + slot` 这类单调探针表达式反解回列上的范围，并用 `__builtin_sub_overflow` 检查溢出；一旦溢出就保持范围开放，避免把回绕后的前像当成单区间而误裁行。这对应 issue #76720（提交 d3002abafa9）。
-- Hash Table 布局选择与 Cache Miss 判断被澄清：布局由 `JoinHashMapSelector._determine_hash_map_method()` 按 Key 类型和值域选择；`calculate_ht_info()` 只计算 `used_buckets`、`keys_per_bucket` 和 `cache_miss_serious`，后者用于决定是否启用 Join Probe 的协程交错，不参与布局选择。正文对应段落已按此改写。
-- `DefaultCoordinator` 现在继承 `qe/scheduler/Coordinator`；`StatementPlanner` 增加了 `PlanningSnapshot`，在授权检查前释放元数据锁，并新增 `MergeIntoPlanner`。这些是控制面并发/功能的改动，不改变本文的四阶段规划模型。
-
-**没有跑的验证**：本轮没有编译 StarRocks，没有运行 FE/BE 单测，也没有重跑任何 Benchmark；上述结论来自源码阅读与 `git diff 0fd27fd f977b53`。涉及产品行为（默认值、版本号、商业化能力）的部分仍应以对应版本文档为准。
 
 ### 技术演进
 
@@ -101,10 +58,10 @@ StarRocks (2021.06) — 从 Doris 分支，独立开源项目
 ```
 
 **关键发展节点**：
-- **2021年6月**：正式开源（Apache 2.0），GitHub Star 10k\+
+- **2021年6月**：正式开源（Apache 2.0），GitHub Star 10k+
 - **2022年**：发布 V2.0，引入 CBO 优化器、Pipeline 引擎
 - **2023年**：发布 V3.0，引入存算分离（Storage–Compute Disaggregation）架构、异步物化视图
-- **2024年**：发布 V3.1/V3.2/V3.3，完善存算分离完善及节约成本；
+- **2024年**：发布 V3.1/V3.2/V3.3，完善存算分离与成本优化；
 - **2025年**：发布V3.4/V3.5/V4.0，聚焦于AI变更、增量MV、商业化；
 
 
@@ -129,9 +86,9 @@ StarRocks (2021.06) — 从 Doris 分支，独立开源项目
 
 | 实体                                                                                                      | 角色    | 说明                                |
 | ------------------------------------------------------------------------------------------------------- | ----- | --------------------------------- |
-| **StarRocks 开源社区**                                                                                      | 开源项目  | Apache 2.0 协议，GitHub star 数 11k\+ |
-| <span style="color: rgb(44, 44, 43); background-color: rgb(255, 245, 184);">**CelerData（北美）**</span>    | 商业化公司 | StarRocks 创始团队创立，提供云服务，专注于北美业务    |
-| <span style="color: rgb(44, 44, 43); background-color: rgb(255, 245, 184);">**MirrorShip（APAC）**</span> | 商业化公司 | 亚太地区商业化运营实体                       |
+| **StarRocks 开源社区**                                                                                      | 开源项目  | Apache 2.0 协议，GitHub star 数 11k+ |
+| **CelerData（北美）**    | 商业化公司 | StarRocks 创始团队创立，提供云服务，专注于北美业务    |
+| **MirrorShip（APAC）** | 商业化公司 | 亚太地区商业化运营实体                       |
 | **阿里云 EMR Serverless**                                                                                  | 云服务集成 | StarRocks 作为 EMR 可选组件，提供托管服务      |
 | **火山引擎/腾讯云/华为云**                                                                                        | 云服务集成 | 其他三方商业化平台；                        |
 
@@ -204,7 +161,7 @@ Shared-Nothing（存算一体）              Shared-Data（存算分离）
 
 Shared-Data 下的 CN “无状态”同样是一种逻辑描述：CN 不拥有数据的唯一持久副本，但仍维护 Data Cache、Tablet Metadata Cache、主键索引缓存和正在执行的事务状态。节点可以被替换，是因为权威数据与版本信息能从共享存储恢复，而不是因为节点内存和磁盘上完全没有状态。
 
-<span style="color: rgb(44, 44, 43); background-color: rgb(255, 245, 184);">**重要趋势**</span><span style="color: rgb(44, 44, 43); background-color: rgb(255, 245, 184);">：产品演进和云服务能力明显向存算分离倾斜，Warehouse、弹性与对象存储优化也是 Shared-Data 的重点，也是整个业界的整体发展趋势。</span>
+**重要趋势**：产品演进和云服务能力明显向存算分离倾斜，Warehouse、弹性与对象存储优化也是 Shared-Data 的重点，也是整个业界的整体发展趋势。
 
 ## 三：数据模型与存储
 
@@ -232,7 +189,7 @@ Tablet
 
 **Tablet** 是 StarRocks 最小的物理存储单元，每个 Tablet 推荐大小约 10GB，分布在不同的 BE 节点上。
 - 表可以根据partition key进行水平分区， 支持list/range分区，每个分区维护单独的Tablets；
-- 每个Partition指定bucket key，进行Hash/Random/<span style="color: rgb(44, 44, 43); background-color: rgb(255, 245, 184);">Range</span>打散分布，每个bucket成为tablet。
+- 每个Partition指定bucket key，进行Hash/Random/Range打散分布，每个bucket成为tablet。
 
 ```text
 Table
@@ -250,13 +207,13 @@ Table
 ### 分区与分布策略
 
 **Partition 策略**：
-- **Range Partition**：按范围分区（如日期范围），适用于时间序列数据；支持\`date\_trunc/time\_slice\`等分区表达式
+- **Range Partition**：按范围分区（如日期范围），适用于时间序列数据；支持 `date_trunc` / `time_slice` 等分区表达式
 - **List Partition**：按离散值列表分区，适用于枚举值分区；支持多列、GeneratedColumn分区表达式
 
 **Distribution 策略**：
 - **Hash Distribution**：按 Hash 值分布到 Bucket，最常用，保证数据均匀分布
 - **Random Distribution**：随机分布，无需指定分布列的场景
-- <span style="color: rgb(44, 44, 43); background-color: rgb(255, 245, 184);">**Range Distribution**</span><span style="color: rgb(44, 44, 43); background-color: rgb(255, 245, 184);">：按范围分布，解决用户多租户场景下数据倾斜的问题，支持自动分裂、合并；Shared-Data 模式下建表未显式指定分布时会默认选择，见「Range Tablet」一节；</span>
+- **Range Distribution**：按范围分布，解决用户多租户场景下数据倾斜的问题，支持自动分裂、合并；Shared-Data 模式下建表未显式指定分布时会默认选择，见「Range Tablet」一节；
 
 ### 表模型
 
@@ -435,7 +392,7 @@ Memo 的核心价值是把“逻辑等价性”和“物理实现”分开：同
 
 #### Colocate属性
 
-类似于hologres的`tablet_group`的概念。在建表的时候，可以指定`colocate_with`来确定该表的ColocateGroup，<span style="color: rgb(28, 30, 33);">，同一 CG 内的表需遵循相同的 Colocation Group Schema（CGS），即表对应的分桶副本具有一致的分桶键、副本数量和副本放置方式。如此可以保证同一 CG 内，所有表的数据分布在相同一组 BE 节点上。当 Join 列为分桶键时，计算节点只需做本地 Join，从而减少数据在节点间的传输耗时，提高查询性能。因此，Colocate Join，相对于其他 Join，例如 Shuffle Join 和 Broadcast Join，可以有效避免数据网络传输开销，提高查询性能。</span>
+类似于hologres的`tablet_group`的概念。在建表的时候，可以指定`colocate_with`来确定该表的ColocateGroup，同一 CG 内的表需遵循相同的 Colocation Group Schema（CGS），即表对应的分桶副本具有一致的分桶键、副本数量和副本放置方式。如此可以保证同一 CG 内，所有表的数据分布在相同一组 BE 节点上。当 Join 列为分桶键时，计算节点只需做本地 Join，从而减少数据在节点间的传输耗时，提高查询性能。因此，Colocate Join，相对于其他 Join，例如 Shuffle Join 和 Broadcast Join，可以有效避免数据网络传输开销，提高查询性能。
 
 参考：[StarRocks Colocate Join](https://docs.starrocks.io/zh/docs/using_starrocks/Colocate_join/)
 
@@ -530,10 +487,10 @@ Hash Join Build Drivers
 
 **核心思想**：
 - 在 Join/Sort 等操作中，延迟物化（Late Materialization）非必需列，只传递 RowID 和必要列，直到最终需要时才 Fetch 完整行数据。
-- 通过统一的row\_id，支持了iceberg/内表的全局延迟物化；
+- 通过统一的row_id，支持了iceberg/内表的全局延迟物化；
 
 **收益**：
-- 减少中间结果的数据量（只传递 RowID \+ 必要列），减少网络 Shuffle 开销
+- 减少中间结果的数据量（只传递 RowID + 必要列），减少网络 Shuffle 开销
 - 特别适用于 `SELECT * ... LIMIT N` 场景
 
 ```text
@@ -578,7 +535,7 @@ StarRocks支持行列混存（[StarRocks 行列混存表](https://docs.starrocks
 
 | 条件 | 说明 | 示例 |
 |------|------|------|
-| 单表查询 | 不支持 JOIN | `SELECT &#42; FROM t` |
+| 单表查询 | 不支持 JOIN | `SELECT * FROM t` |
 | OLAP 表 | 仅支持 StarRocks 原生表 | 不支持 Hive/Iceberg 等 |
 | 无 LIMIT/OFFSET | - | 不允许分页 |
 | 无聚合/HAVING | - | 不允许 GROUP BY |
@@ -591,20 +548,20 @@ StarRocks支持行列混存（[StarRocks 行列混存表](https://docs.starrocks
 
 #### SQL Plan Manager
 
-<span style="color: rgb(28, 30, 33);">SQL Plan Manager 允许用户将查询计划绑定到查询上，从而防止查询计划因系统状态变化（主要是数据更新和统计信息更新）而改变，从而稳定查询性能。其工作流程如下：</span>
-1. <span style="color: rgb(28, 30, 33);">**创建 Baseline**</span><span style="color: rgb(28, 30, 33);">：使用</span>  `CREATE BASELINE`  <span style="color: rgb(28, 30, 33);">命令将查询计划绑定到指定的查询 SQL；</span>   
-    1. <span style="color: rgb(28, 30, 33);">会物化该Query对应的digest pattern的一些Hints，通过Hint固化Join Order和Aggregate多阶段等信息；</span>
-    2. <span style="color: rgb(28, 30, 33);">对于同一个Query Digest，根据执行性能更新该物化的base line以保证物化的是最好的plan。</span>
-2. <span style="color: rgb(28, 30, 33);">**查询改写**</span><span style="color: rgb(28, 30, 33);">：提交到 StarRocks 的查询会自动与 SQL Plan Manager 中存储的 Baseline 进行匹配。如果匹配成功，则使用 Baseline 的查询计划执行查询。</span>
+SQL Plan Manager 允许用户将查询计划绑定到查询上，从而防止查询计划因系统状态变化（主要是数据更新和统计信息更新）而改变，从而稳定查询性能。其工作流程如下：
+1. **创建 Baseline**：使用  `CREATE BASELINE`  命令将查询计划绑定到指定的查询 SQL；   
+    1. 会物化该Query对应的digest pattern的一些Hints，通过Hint固化Join Order和Aggregate多阶段等信息；
+    2. 对于同一个Query Digest，根据执行性能更新该物化的base line以保证物化的是最好的plan。
+2. **查询改写**：提交到 StarRocks 的查询会自动与 SQL Plan Manager 中存储的 Baseline 进行匹配。如果匹配成功，则使用 Baseline 的查询计划执行查询。
 
 从调用顺序看，`StatementPlanner.plan()` 在语义分析前先调用 `SPMPlanner.plan()` 做 Baseline 匹配；匹配结果通过 Hint/占位参数影响后续正常优化，而不是绕过 Analyzer 和 CBO 直接执行一棵过期物理树。`SPMOptimizer` 仍参与优化流程，这使 Baseline 可以固定关键形态，同时继续适配当前元数据和执行环境。
 
 参考：[StarRocks SQL Plan Manager](https://docs.starrocks.io/zh/docs/using_starrocks/SQL_plan_manager/)
 
-<span style="color: rgb(28, 30, 33);">目前SQL PlanManager刚开始做，从未来规划上可以承载更多的功能：</span>
-- <span style="color: rgb(28, 30, 33);">Plan Cache</span>
-- <span style="color: rgb(28, 30, 33);">Plan的多版本管理</span>
-- <span style="color: rgb(28, 30, 33);">固定查询计划的自动优化</span>
+目前SQL PlanManager刚开始做，从未来规划上可以承载更多的功能：
+- Plan Cache
+- Plan的多版本管理
+- 固定查询计划的自动优化
 
 **查询反馈(HBO)**
 
@@ -698,8 +655,8 @@ StarRocks 的 Join 算法经历了两个主要版本的演进。
 - **v1: Bucket-Chain Hash Table: Balancing Vectorized Execution with Bandwidth-Optimized Storage**
     - 这是 StarRocks 初期的 Hash Join 实现，核心设计目标是在向量化执行和存储带宽之间取得平衡。
 - **v2:  Linear-Chained Hash Table： Adaptive Factorization Using Linear-Chained Hash Tables**
-    - 在跟Databricks **Photon** 进行性能对比时，**优化了Hash Join的实现算法**，主要通过Chain \+ Linear Hash Table解决Hash Join冲突较多时的问题；
-- **v3: RangeHashMap:** 根据min/max 通过bitset压缩key范围，通过key\_bitset操作快速定位；
+    - 在跟Databricks **Photon** 进行性能对比时，**优化了Hash Join的实现算法**，主要通过Chain + Linear Hash Table解决Hash Join冲突较多时的问题；
+- **v3: RangeHashMap:** 根据min/max 通过bitset压缩key范围，通过key_bitset操作快速定位；
 - **v4: DirectHashMap:** 每个桶最多一个 key， Probe 时直接计算 hash，定位到桶，比较 key， 无需链式查找，O(1) 时间复杂度；
 
 
@@ -725,7 +682,7 @@ StarRocks 的 Join 算法经历了两个主要版本的演进。
 
 | 维度 | 传统 String Join | Fixed Length Hash Join |
 |------|------------------|----------------------|
-| **Key 存储** | `Slice`（16 字节指针\+长度）\+ 字符串数据 | 固定长度整数（4/8/16 字节） |
+| **Key 存储** | `Slice`（16 字节指针+长度）+ 字符串数据 | 固定长度整数（4/8/16 字节） |
 | **Key 比较** | memcmp（可能多次缓存未命中） | 单条整数比较指令 |
 | **内存局部性** | 差（字符串分散在堆上） | 优（连续数组） |
 | **缓存命中率** | 低（随机访问字符串内存） | 高（顺序访问整数数组） |
@@ -759,14 +716,14 @@ StarRocks 在聚合算子上做了大量优化：
 ##### 自适应预聚合
 - 在 Partial Aggregate 阶段，自适应输出 Partial/Final 结果，根据Runtime数据聚合状态&系统内存状况动态调整聚合策略，是否pre-aggregate/force-aggregate/passthrough。
 
-##### 基于 Meta信息优化Simple聚合函数函数
+##### 基于 Meta信息优化Simple 聚合函数
 - 利用列的 Min/Max或者count信息，优化count/min/max聚合函数；在Clickbench下有很好的性能收益；
 
-##### Aggregate \+ Limit 优化
+##### Aggregate + Limit 优化
 - Group By Keys 产生 Runtime Filter，下推到 Scan Operator
 - 利用 Index 过滤减少扫描数据量
 
-##### Aggregate \+ TopN 优化
+##### Aggregate + TopN 优化
 - Step1: 当 Group By Key 与 Order By Key 相同时，将 TopN 下推到 Partial Aggregate，减少 Final Blocking Aggregate 再做 TopN 的开销
 - Step2: TopN Runtime Filter 将 Min/Max 谓词下推到 Scan Operator，减少IO开销
 
@@ -775,7 +732,7 @@ StarRocks 在聚合算子上做了大量优化：
 排序成本包含键比较与数据搬运，因此字符串表示和键编码会改变比较器之外的开销。
 
 ##### German String（StringView / ColumnViewer）
-- <span style="color: rgb(33, 37, 41);">StarRocks 没有端到端地替换现有字符串 Column，而是在 Full Sort 等构建临时排序列的路径中使用 StringView 风格布局：短字符串直接内联，长字符串在 View 中保存长度、Prefix 和 Buffer 位置，利用内联 Prefix 减少比较时的随机内存访问和 Cache Miss。</span>
+- StarRocks 没有端到端地替换现有字符串 Column，而是在 Full Sort 等构建临时排序列的路径中使用 StringView 风格布局：短字符串直接内联，长字符串在 View 中保存长度、Prefix 和 Buffer 位置，利用内联 Prefix 减少比较时的随机内存访问和 Cache Miss。
 
 ```text
 传统 StringArray                        StringViewArray（每个 View 16 Bytes）
@@ -815,9 +772,9 @@ StarRocks 在聚合算子上做了大量优化：
 
 **数据湖**
 
-<span style="color: rgb(28, 30, 33);">StarRocks 不仅能高效的分析本地存储的数据，也可以作为计算引擎直接分析数据湖中的数据。用户可以通过 StarRocks 提供的 External Catalog，轻松查询存储在 Apache Hive、Apache Iceberg、Apache Hudi、Delta Lake 等数据湖上的数据，无需进行数据迁移。</span>
+StarRocks 不仅能高效的分析本地存储的数据，也可以作为计算引擎直接分析数据湖中的数据。用户可以通过 StarRocks 提供的 External Catalog，轻松查询存储在 Apache Hive、Apache Iceberg、Apache Hudi、Delta Lake 等数据湖上的数据，无需进行数据迁移。
 
-<span style="color: rgb(28, 30, 33);">在数据湖分析场景中，StarRocks 主要负责数据的计算分析，而数据湖则主要负责数据的存储、组织和维护。使用数据湖的优势在于可以使用开放的存储格式和灵活多变的 schema 定义方式，可以让 BI/AI/Adhoc/报表等业务有统一的 single source of truth。而 StarRocks 作为数据湖的计算引擎，可以充分发挥向量化引擎和 CBO 的优势，大大提升了数据湖分析的性能。</span>
+在数据湖分析场景中，StarRocks 主要负责数据的计算分析，而数据湖则主要负责数据的存储、组织和维护。使用数据湖的优势在于可以使用开放的存储格式和灵活多变的 schema 定义方式，可以让 BI/AI/Adhoc/报表等业务有统一的 single source of truth。而 StarRocks 作为数据湖的计算引擎，可以充分发挥向量化引擎和 CBO 的优势，大大提升了数据湖分析的性能。
 
 ```text
                          StarRocks
@@ -881,7 +838,7 @@ MV在StarRocks承载了透明加速(通用index)、ETL Pipeline、数据建模�
 
 StarRocks MV的主要特点：
     - MV在Lakehouse**湖仓一体**中也承载着很关键的性能优化的作用，MV支持多种湖上数据源自动刷新：[使用物化视图加速数据湖查询](https://docs.starrocks.io/zh/docs/using_starrocks/async_mv/use_cases/data_lake_query_acceleration_with_materialized_views/)；
-    - 丰富的透明改写加速用户场景的Query，<span style="color: rgb(28, 30, 33);">在以下场景下特别有用：</span>指标预聚合、宽表 Join、湖仓加速。[使用物化视图进行透明查询改写](https://docs.starrocks.io/zh/docs/using_starrocks/async_mv/use_cases/query_rewrite_with_materialized_views/)；
+    - 丰富的透明改写加速用户场景的Query，在以下场景下特别有用：指标预聚合、宽表 Join、湖仓加速。[使用物化视图进行透明查询改写](https://docs.starrocks.io/zh/docs/using_starrocks/async_mv/use_cases/query_rewrite_with_materialized_views/)；
     - 增量 MV 是 Data Freshness 的关键，MV 也承载着 StarRocks 迈向“流批一体”、拓展使用场景的核心功能；
 
 ```text
@@ -1275,7 +1232,7 @@ StarRocks 在 SSB 上的优势主要来自：
 |------|------|------|--------------------|
 | **ClickHouse** | 列式分析数据库 | 需按版本检查部署模式、数据湖与 MV 能力 | 应用相同资源和查询集比较，不能概括为单机或分布式的绝对领先 |
 | **Trino** | 湖上引擎 | 湖上生态完善，Failover 能力强 | StarRocks 湖上性能追赶中，内表优势明显 |
-| **Snowflake** | 云数仓 | SaaS 模式，生态完善 | StarRocks 开源 \+ 性能优势，Snowflake 生态优势 |
+| **Snowflake** | 云数仓 | SaaS 模式，生态完善 | StarRocks 开源 + 性能优势，Snowflake 生态优势 |
 | **Databricks** | 湖仓一体 | Delta Lake 生态，AI 集成 | StarRocks 在 Iceberg 生态追赶，Delta 支持较弱 |
 
 ### 如何正确解读这些 Benchmark
@@ -1310,6 +1267,30 @@ StarRocks 在 SSB 上的优势主要来自：
 | Connector | [`ConnectorMetadata.java`](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/fe/fe-core/src/main/java/com/starrocks/connector/ConnectorMetadata.java) | Catalog SPI、分区与 Remote Files |
 | Shared-Data | [`tablet_manager.h`](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/be/src/storage/lake/tablet_manager.h) | Metadata、Txn Log、Location、Cache、Compaction |
 
-### 选型边界与验证顺序
+### 选型边界与延伸阅读
 
-采用前先固定新鲜度、并发和恢复要求，再用对应版本的计划与 Profile 核对瓶颈。CBO 依赖统计信息，Runtime Filter 不能替代 Join Reorder，Pipeline 不能消除倾斜；主键表承担索引与 Compaction 成本，MV 需要等价性与新鲜度同时成立，Shared-Data 还需测量元数据请求和 Cache 未命中。源码机制可以解释这些取舍，不能替代容量测试。
+落地选型前应先固定数据新鲜度、并发度与恢复要求，再用目标版本的执行计划与 Query Profile 核对瓶颈：CBO 依赖统计信息，Runtime Filter 不能替代 Join Reorder，Pipeline 引擎也无法凭空消除数据倾斜；主键表要为索引与 Compaction 买单，异步 MV 要求等价性与新鲜度同时满足，Shared-Data 则需重点观测元数据请求与本地 Data Cache 命中率。
+
+站内关于 StarRocks 关键内核模块的专项源码深潜，可按需对照阅读：
+- **内置函数与向量化列契约**：[《StarRocks 内置函数实现原理：从函数解析到向量化执行》]({{< relref "2023-04-06-starrocks-built-in-functions.md" >}})
+- **Hash Join / Agg 哈希表内存布局**：[《OLAP 查询引擎中的 Hash Table 深度调优》]({{< relref "2026-11-19-olap-hash-table-design-and-tuning.md" >}})
+- **外连接 Runtime Filter 下推安全边界**：[《外连接场景下的 Dynamic Filter 下推边界》]({{< relref "2026-08-24-dynamic-filter-outer-join.md" >}})
+- **物化视图透明改写与增量维护**：[《物化视图透明改写、AggState 与推荐演进》]({{< relref "2026-11-22-mv-transparent-rewrite-aggstate-and-recommendation.md" >}})
+
+### 源码基线与上游路径演进说明
+
+本文主调用链锚定于 StarRocks 提交 [`0fd27fd`](https://github.com/StarRocks/starrocks/tree/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1)（2026-03-30），并对照后续快照 `f977b53`（2026-09-22）完成了关键机制复核。核心调用链（`StmtExecutor`/`QueryOptimizer`/`DefaultCoordinator`/`PipelineDriver`/`JoinHashMapMethodType`）保持稳定，上游模块重组与功能演进主要体现在：
+
+| 旧位置（`0fd27fd`） | 新位置（`f977b53`） |
+|---|---|
+| `be/src/exec/pipeline/fragment_executor.{h,cpp}` | `be/src/orchestration/fragment_executor.{h,cpp}` |
+| `be/src/exec/pipeline/{fragment_context,pipeline,pipeline_driver}.*` | `be/src/exec/runtime/` |
+| `be/src/storage/runtime_range_pruner.hpp` | `be/src/compute_env/runtime_range_pruner.hpp` |
+| `be/src/exec/sort/merge_path.*` | `be/src/compute_env/sorting/merge_path.*` |
+| `fe/.../warehouse/WarehouseManager.java` | `fe/.../server/WarehouseManager.java` |
+| `be/src/storage/lake/lake_primary_index.*` | `be/src/storage/lake/lake_persistent_index.*` |
+
+- **Range Distribution 默认开启**：Shared-Data 下 `Config.enable_range_distribution` 默认 `true`，由 `TabletReshardJobMgr` 自动分裂/合并（目标 10 GiB，单次上限 1024）。
+- **AI 函数独立算子边界**：FE 新增 `AIFunctionLoweringRule`、`PushDownTopNBelowAIProjectRule` 与 `ForceCTEReuseRule`，BE 新增 `AISinkOperator`/`AISourceOperator` 与 `AIProjectProcessor`。
+- **增量 MV 与改写解耦**：刷新处理器细分为 `MVPCTRefreshProcessor`/`MVIVMRefreshProcessor`/`MVHybridRefreshProcessor`，且 `refresh_mode=INCREMENTAL/AUTO` 默认不直接参与查询透明改写。
+- **Runtime Min/Max 溢出保护**：`runtime_range_pruner.hpp` 针对 `slot ± c` 单调表达式反解范围并用 `__builtin_sub_overflow` 拦截溢出误裁（`d3002ab`）。

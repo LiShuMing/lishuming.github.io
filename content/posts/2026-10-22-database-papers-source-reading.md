@@ -6,7 +6,7 @@ slug: "database-papers-source-reading"
 categories: ["数据库"]
 tags: ["论文精读", "数据库系统", "查询优化器", "存储引擎", "分布式共识"]
 series: ["数据库经典论文精读"]
-description: "以第一性原理串联数据库领域 50 年间最具代表性的 67 篇经典文献：拆解语义与物理存储解耦、组合搜索剪枝、CPU/内存层次匹配、RUM 空间放大权衡与异步网络状态复制五大核心张力，并提供 10 篇专题长文与原始 PDF 的完整阅读导航。"
+description: "梳理数据库领域 50 年间 67 篇经典文献的演化脉络：从数据独立性、Cascades 优化搜索、向量化与编译执行，到 RUM 存储权衡与分布式共识，附 10 篇专题长文与原始 PDF 索引。"
 toc: true
 math: true
 ---
@@ -42,7 +42,7 @@ math: true
 | **09** | [事务隔离、千核并发与分布式存储精读：Adya 隔离模型、Abyss、Percolator、Megastore、HLC、PACELC 与 Anna]({{< relref "2026-10-22-db-papers-isolation-concurrency-and-distributed-transactions.md" >}}) | 并发控制与事务 | `#65` `#67` `#66` `#54` `#37` `#36` `#34` | ANSI SQL 隔离级别定义错在哪？千核下七种并发控制为何集体崩盘？跨节点事务与因果快照如何在延迟、一致性与协调成本之间取舍？ |
 | **10** | [分布式共识协议演进精读：Paxos 泛化与 Quorum 弱化、Generalized Consensus、Raft 证明边界与 Ark 工程实践]({{< relref "2026-10-22-db-papers-paxos-raft-and-consensus-evolution.md" >}}) | 共识协议与复制 | `#32` `#30` `#33` `#31` `#35` | Classic Paxos 的两阶段多数派交集到底哪些可以缩减、哪些可以通过可交换命令（Commutativity）绕开？Raft 强主设计与真实生产实现需要注意哪些边界？ |
 
-如果你是第一次系统梳理数据库内核文献，建议先通读 **专题 01** 建立全局模块坐标，随后根据自己的工程重心选择分支：
+如果你是第一次系统梳理数据库内核文献，建议先通读 **专题 01** 建立全局模块坐标，随后根据自己的工程重心选择分支；若想在此基础上继续追踪近年云原生与湖仓前沿论文，也可配合阅读[《数据库经典与前沿论文导读》]({{< relref "2026-08-23-database-paper-reading-notes.md" >}})与[《Database 阅读清单》]({{< relref "2025-08-09-database-reading-list.md" >}})：
 - **深耕查询优化器（Optimizer）**：按 **专题 02 → 专题 03 → 专题 04 → 专题 05** 顺序推进，这条线完整覆盖了从 Cascades 搜索引擎、子查询去相关到统计直方图与学习型基数估计的全栈脉络。
 - **深耕执行引擎与分析型内核（OLAP Execution）**：按 **专题 06 → 专题 07** 阅读，重点体会 CPU 微架构（IPC、分支预测、SIMD、TLB、NUMA）与列存压缩格式、RDMA 网络之间的联动。
 - **深耕存储引擎与分布式事务（Storage & Distributed Systems）**：按 **专题 08 → 专题 09 → 专题 10** 推进，把单机页面组织、缓冲池并发、MVCC 依赖图与跨机状态机复制连成一体。

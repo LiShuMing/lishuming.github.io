@@ -8,6 +8,7 @@ math: true
 categories: ["数据库"]
 tags: ["论文精读", "执行引擎", "向量化执行", "JIT编译"]
 series: ["数据库经典论文精读"]
+description: "从超标量 CPU 流水线与缓存层次出发，剖析 Volcano 逐行迭代器的指令税，对比 MonetDB/X100 向量化、HyPer LLVM JIT 编译、ROF 松弛算子融合与自适应字节码编译的真实胜负手。"
 ---
 
 > 本系列第 6/10 篇 · [数据库经典论文精读总索引]({{< relref "2026-10-22-database-papers-source-reading.md" >}}) · [上一篇：执行反馈与深度基数估计]({{< relref "2026-10-22-db-papers-adaptive-tuning-and-learned-cardinality.md" >}}) · [下一篇：多核并行、主存连接与高速网络]({{< relref "2026-10-22-db-papers-parallel-joins-formats-and-networks.md" >}})

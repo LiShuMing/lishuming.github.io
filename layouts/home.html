@@ -6,10 +6,10 @@
   <ul>
     {{ range hugo.Data.reading_routes }}
       {{ $first := index .articles 0 }}
-      <li><a href="{{ relref $ $first.path }}">{{ .question }}</a></li>
+      <li><a href="{{ relref $ $first.path }}">{{ .question }}</a><span class="route-meta">→ {{ $first.title }}（共 {{ len .articles }} 篇）</span></li>
     {{ end }}
   </ul>
-  <a href="{{ relref . "/about" }}#建议阅读路径">查看完整阅读路线</a>
+  <a class="route-all" href="{{ relref . "/about" }}#建议阅读路径">查看完整阅读路线 →</a>
 </section>
 {{ end }}
 <ul class="listing">

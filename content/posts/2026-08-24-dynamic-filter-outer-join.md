@@ -253,4 +253,4 @@ SELECT * FROM A WHERE A.k NOT IN (SELECT B.k FROM B);
 
 ---
 
-> **源码基线说明**：本文重构自前期内部技术调研笔记[《Dynamic Filter 下推能力调研》](https://alidocs.dingtalk.com/i/nodes/YMyQA2dXW7gYo6Mzc147ebrwWzlwrZgb)，初稿源码快照基于 `StarRocks/starrocks` 提交 `0fd27fd`（2026-03-30）、`apache/doris` 提交 `5202d06`（2026-08-21）及 `trinodb/trino` 提交 `68dae09`（2026-08-22），并于 2026-10 对照上游快照 StarRocks `f977b53`、Doris `7ac0eb2f`、Trino `6369330` 完成全量复核。复核期间三套引擎的外连接穿越模型保持稳定；上游演进细节（StarRocks 修正 `RuntimeFilterDescription.isTopNSortAsc()` 多列 TopN 排序键下标 `0` 读取并为跨 Exchange 下推补充 `DescriptorTable` 校验、Doris 新增 `RuntimeFilterPruneClassifier` 支撑动态分区/分桶裁剪、Trino 将 `DynamicFiltersResult` 重构为 Java `record`）均已同步校准融入正文。
+> **源码基线说明**：本文初稿源码快照基于 `StarRocks/starrocks` 提交 `0fd27fd`（2026-03-30）、`apache/doris` 提交 `5202d06`（2026-08-21）及 `trinodb/trino` 提交 `68dae09`（2026-08-22），并于 2026-10 对照上游快照 StarRocks `f977b53`、Doris `7ac0eb2f`、Trino `6369330` 完成全量复核。复核期间三套引擎的外连接穿越模型保持稳定；上游演进细节（StarRocks 修正 `RuntimeFilterDescription.isTopNSortAsc()` 多列 TopN 排序键下标 `0` 读取并为跨 Exchange 下推补充 `DescriptorTable` 校验、Doris 新增 `RuntimeFilterPruneClassifier` 支撑动态分区/分桶裁剪、Trino 将 `DynamicFiltersResult` 重构为 Java `record`）均已同步校准融入正文。

@@ -26,9 +26,7 @@ math: true
 
 看一份 TPC-H 或 TPC-DS 公开榜单，外行只看最上面那行加粗的 QphH / QphDS 总分，而数据库内核工程师往往直接翻开几十页的 **Full Disclosure Report（FDR）**，盯住三组最枯燥的数字：**内存与原始数据的比值、单机网卡带宽与分片/分桶数、以及建表 DDL 里到底写了 `PARTITIONED BY` 还是 `CLUSTERED BY + SORTED BY`**。
 
-因为真正决定百 TB 级分析查询快两个数量级的，从来不是营销口径，而是引擎如何用一套环环相扣的设计，去撞破四道冷酷的物理与理论墙：**I/O 与数据搬运墙、CPU Cache 与内存带宽墙、基数估计不确定性墙，以及并行长尾与内存硬上限墙**。
-
-下面先从 **2026 年最新公开的 TPC-DS 100TB 与 TPC-H 3TB/30TB 标杆 FDR** 出发，把这批硬核数字背后的物理布局与算力密码拆清楚；随后横向对照 **StarRocks、DuckDB、HyPer/Umbra、Spark（Gluten/Comet）、ClickHouse、Trino/Presto 与 GPU 原生引擎**七大开源体系，把全栈优化手段放回近三十年数据库顶会论文的理论脉络中系统收束。
+因为真正决定百 TB 级分析查询快两个数量级的，从来不是营销口径，而是引擎如何用一套环环相扣的设计，去撞破四道冷酷的物理与理论墙：**I/O 与数据搬运墙、CPU Cache 与内存带宽墙、基数估计不确定性墙，以及并行长尾与内存硬上限墙**。把 2026 年公开的 TPC-DS 100TB 与 TPC-H 3TB/30TB 标杆 FDR 拆开，每一条 DDL 建表声明与硬件配比，都能直接映射到近三十年数据库内核演进的关键拐点。
 
 ---
 
@@ -138,7 +136,7 @@ TPC-DS 里 8–15+ 表的雪花连接把优化器逼进了双重困境：**搜�
 5. **Predicate Transfer & RPT+（CIDR 2024 / VLDB 2026）**：把 LIP 从单事实表星型模型推广到**任意多事实表雪花拓扑**，用紧凑 Bloom Filter 模拟 Yannakakis 的前向/后向两轮半连接缩减；**RPT+（VLDB 2026）** 进一步加入动态开销门控，防止在低过滤率查询上产生负收益。
 6. **Diamond Hardened Joins（Umbra, PVLDB 2024）**：针对多对多菱形连接，将二元 Hash Join 拆成 **Lookup（只查计数/指针不立刻展开）** 与 **Expand（延迟展开）** 两个可重排物理子算子，在复杂菱形子图上消灭中间爆炸。
 
-工业界中，StarRocks 把这一理念推进到 **Global Runtime Filter（含 AVX2 `SimdBlockFilter`、`BitsetFilter`、多列与穿越 Outer Join）+ TopN / Aggregate TopN Runtime Filter**，与 Databricks DFP、DuckDB/DataFusion Parquet Page Index 动态下推殊途同归。
+工业界中，StarRocks 把这一理念推进到 **Global Runtime Filter（含 AVX2 `SimdBlockFilter`、`BitsetFilter`、多列与穿越 Outer Join）+ TopN / Aggregate TopN Runtime Filter**，与 Databricks DFP、DuckDB/DataFusion Parquet Page Index 动态下推殊途同归。回看第一节 MaxCompute 100TB 的 16 Gbps 窄网卡约束就能体会它的威力：当 `date_dim` 或 `item` 过滤出 1% 的键后，靠分桶共置 + 跨节点 Runtime Filter 在扫描端直接把 99% 无关事实行掐死，本质上就是把百 TB 级的网络带宽墙降维成了单机几 MB 的布隆位图探测。
 
 ---
 
@@ -207,6 +205,12 @@ TPC-DS 里 8–15+ 表的雪花连接把优化器逼进了双重困境：**搜�
 | **多流并发或单节点长尾拖死 P99** | Morsel 动态切分 + `LocalExchange`；Skew Join（MCV/NULL 拆 Broadcast + Shuffle）；错峰发包防 Incast | 区分“分区倾斜”与“值倾斜”：单值热点靠盲目加并发反而让热点更尖 |
 | **10TB–100TB 查询 OOM 或性能断崖** | Radix 分区渐进 Spill + 统一内存仲裁 + 压缩列式溢写 | Spill 只保不 OOM，不代表延迟可接受；优先靠分桶共置、RF 与聚合下推压小状态 |
 | **尝试 GPU 加速却比 CPU 更慢** | 核查是否整段 Sub-Plan 驻留 HBM；检查 PCIe H2D/D2H 占比、数据规模与变长字符串/UDF 发散 | 小数据量、频繁 Fallback、非规整长字符串应坚决留在 CPU 向量化执行 |
+
+## 八、结语：读懂 OLAP 演进的一条总账
+
+把四份 2026 公开 FDR 和近三十年论文放回同一张坐标纸上，OLAP 性能演进从来不是某一个炫技算法的单点胜利，而是**不断把昂贵层次的开销搬到便宜层次去付**：用建表物理共置和桶内排序消除跨机 Shuffle（16 Gbps 窄网卡扛住 100TB）；用 General Unnesting、Subquery-to-Window 与 CTE 代价决策直接删掉冗余表扫描；用 SIP / Runtime Filter 在扫描端替 Join Reorder 兜底；用全局字典和 German String 压榨 L1/L2 Cache；最后用 Morsel 调度与 Radix 渐进 Spill 在 8% 内存比和多流重并发下守住不崩盘的底线。
+
+任何时候看到一份令人惊叹的基准成绩单，先算清“内存比、网卡带宽、分桶布局与多流衰减比”这四笔账，再顺着上面的五层优化链路反向拆解，你就不会再被单一跑分数字牵着走，而是能真正看透一套引擎的物理边界与真实含金量。
 
 ---
 

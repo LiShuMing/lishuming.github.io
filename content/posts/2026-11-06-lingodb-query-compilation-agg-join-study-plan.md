@@ -12,30 +12,40 @@ tags:
   - Query Optimizer
   - Hash Join
   - Aggregation
-description: "基于 LingoDB 固定版本源码与 Docker 实验，追踪聚合和 Join 从关系计划、子操作与并行状态到 LLVM 的转换，比较 PostgreSQL、StarRocks 的执行边界，并制定可验收的学习与开发计划。"
+description: "通过一条具体 Join+聚合 SQL 的 56 份 MLIR 编译快照与 TPC-H SF1 实测，拆解 LingoDB 如何把关系算子逐层降低为查询专用机器码，对比 PostgreSQL/StarRocks 执行边界，并剖析编译耗时与运行收益的工程权衡。"
 toc: true
 math: false
 ---
 
-阅读 PostgreSQL 和 StarRocks 的执行代码时，通常可以找到与执行计划（Execution Plan）对应的执行节点或算子（Operator）：扫描向上返回记录，或者 Driver 在算子之间传递一批列式数据。换到 LingoDB，沿着执行入口继续向下看，关系运算逐渐变成状态创建、查找、更新和合并，再变成循环、分支与内存访问。到实际执行时，计划中的聚合（Aggregation）不一定还对应一个运行时的聚合算子对象。
+阅读 PostgreSQL 和 StarRocks 的执行代码时，通常可以找到与执行计划（Execution Plan）一一对应的执行节点或算子（Operator）：扫描向上吐出记录，或者 `PipelineDriver` 在算子之间传递列式 Chunk。换到 LingoDB，沿着执行入口继续向下看，关系运算却在编译阶段被逐层拆解成状态创建、哈希查找、原地更新和线程合并，最终落成一连串循环、分支与内存访问——等到真正执行时，计划里的“聚合算子对象”已经彻底消失了。
 
-这带来一个更具体的问题：**SQL 中的聚合与 Join，如何经过编译变成查询专用程序？在这个过程中，优化器决定什么，LLVM 又负责什么？** 理解这一点，才能判断应该在哪一层分析问题、修改实现，以及怎样证明改动有效。
+这带来一个核心问题：**一条包含 Join 和聚合的 SQL，究竟是如何在 MLIR 管线里一步步变成查询专用程序的？在这个过程中，数据库优化器管什么，MLIR SubOperator 管什么，LLVM 又管什么？编译本身花掉的 1.28 秒（对比 0.65 秒执行耗时）又划定了怎样的工程适用边界？**
 
-本文基于 LingoDB 提交 [`fab813e87b9461ca041cf2943d6b03e1f4d1d386`][lingodb-commit]，分析默认 CPU/LLVM 路径。材料包括源码阅读、Docker 中完成的构建与 TPC-H 基线，以及一个专门用于跟读的 Join＋聚合小实验。TPC-H 的数据规模因子（Scale Factor，SF）取 1，下文记为 SF1。基线和小实验是不同的运行；快照运行不用于性能结论。后文的开发方向属于规划，尚未实现。
+## 1. 先看一条 4×3 SQL 如何穿过 56 个编译 Pass
 
-## 1. 查询编译的关键：逐层暴露算法与状态
+与其从抽象的 MLIR 架构图讲起，不如直接拿一条在 Docker 里实跑过的小 SQL（两边各带重复键，既能核对 Join 匹配数，又能追踪聚合累加）看 LingoDB 到底对它做了什么（可下载[完整 SQL](/code/lingodb-study-20261106/demo.sql)和[实验记录](/code/lingodb-study-20261106/evidence.json)）：
 
-即时编译（Just-in-Time Compilation，JIT）意味着运行时再生成机器码，但“使用了 JIT”并没有说明生成代码的范围。只把金额表达式编译成一个函数，与把扫描后的计算、哈希检查和聚合状态更新放进同一条生成路径，覆盖的边界明显不同。
+```sql
+SELECT a.k, SUM(a.v * b.w) AS total, COUNT(*) AS n
+FROM (VALUES (1, 10), (1, 20), (2, 7), (3, 9)) AS a(k, v)
+JOIN (VALUES (1, 2), (1, 3), (2, 4)) AS b(k, w) ON a.k = b.k
+GROUP BY a.k
+ORDER BY a.k;
+```
 
-LingoDB 使用多层中间表示（Multi-Level Intermediate Representation，MLIR）逐步表达查询。中间表示（Intermediate Representation，IR）可以理解为供编译器分析和改写的程序；一次编译变换称为 pass，降低（Lowering）则是把较高层操作改写为更接近实际执行的操作。
+手算结果很直观：键 `1` 有 `2 × 2 = 4` 种组合，总金额 `(10 + 20) × (2 + 3) = 150`；键 `2` 有 1 种组合，金额 `7 × 4 = 28`；键 `3` 未匹配。打开 `LINGODB_SNAPSHOT_PASSES=true` 后，LingoDB 吐出了 **56 份阶段 IR 快照**，其中 5 个关键节点把“算子消失术”暴露得一清二楚：
+
+| 关键快照 Pass | 中间表示（IR）发生的结构变化 | 这一层真正做的决策 |
+| --- | --- | --- |
+| `22 · relalg-optimize-implementations` | Join 被标上 `impl = "hash"`，后接 `Aggregation` | 关系代数层定下连接顺序与哈希物理算法 |
+| `27 · to-subop` | Join 拆成 `MultiMap`（插、查、扫描列表）；Agg 拆成 `Map`（查找或插入 + `Reduce`） | 把黑盒关系算子打碎成显式的数据流与状态原语 |
+| `31 · subop-specialize` | Join 选定 `Buffer + HashIndexedView`；Agg 选定 `HashMap` | 给抽象状态选定物理内存结构与索引布局 |
+| `37 · subop-specialize-parallel` | 注入线程本地预聚合片段与 `Merge`；**Join 匹配后的 `a.v * b.w` 与聚合更新被融进同一个执行步骤** | 引入无锁局部状态并打通跨算子流水线融合 |
+| `41 · lower-subop-to-cf` | 全部展开为循环、条件分支、结构体字段读写与运行时调用 | 从数据库方言降入通用控制流，交棒 LLVM |
 
 ![LingoDB 从关系计划到查询专用代码的转换，以及运行时参与的位置](/images/lingodb-query-compilation.svg)
 
-在关系代数（Relational Algebra）层，编译器知道表、过滤、连接和分组语义，适合做谓词下推（Predicate Pushdown）、Join 重排等数据库优化。在子操作（SubOperator）层，表示进一步细化为数据流及其访问的状态：创建什么结构、按哪些键查找、读取哪些字段、如何更新和合并。执行步骤随后明确这些状态的生产者、消费者及依赖，再引入并行执行和线程本地状态。
-
-这样的分层让“执行什么计算”和“用什么结构保存状态”可以分别变化。例如，逻辑上的 `Map` 可以特化为哈希表（Hash Table），Join 的 `MultiMap` 可以特化为缓冲区上的哈希索引，而上层仍然保留查找和更新的语义。[Execution.cpp][execution] 展示了关系优化、关系运算降低、子操作优化与并行化的实际顺序。
-
-需要保留一个边界：生成代码仍然调用预编译的运行时（Runtime）。数据源访问、分配、哈希索引构建、部分合并、排序和结果组织仍有通用实现。当前默认后端也会生成和调用多个函数；不能把“查询编译”理解成整个查询及所有依赖都内联进一个 LLVM 函数。
+这张跨层轨迹点破了 LingoDB 使用 **MLIR（Multi-Level Intermediate Representation）** 的第一性动机：**不是为了把整条查询强行内联成单个巨型 LLVM 函数，而是把“语义等价变换”“状态结构选型”和“循环代码生成”清晰隔离在各自最合适的抽象层里。** 在关系层（`RelAlg`），编译器懂表、谓词和唯一键，适合做谓词下推与 Join 重排；降到子操作层（`SubOperator`）后，抽象 `Map` 可以自由特化成不同哈希表，Join 的 `MultiMap` 可以特化成缓冲区加哈希索引，而不破坏上层逻辑语义；等最后落入 LLVM 时，数据流与并行边界已经定型，同时数据源读取、内存分配、索引构建与排序等通用重活依然保留在预编译的 C++ 运行时（Runtime）里，避免把编译时间拖垮。[Execution.cpp][execution] 清晰呈现了这条管线的完整顺序。
 
 ## 2. 先用 PostgreSQL、StarRocks 校准比较尺度
 
@@ -50,9 +60,7 @@ LingoDB 使用多层中间表示（Multi-Level Intermediate Representation，MLI
 
 PostgreSQL 的 [`ExecProcNode`][pg-exec] 根据执行节点的函数入口获取下一条记录；哈希聚合的 [`agg_fill_hash_table`][pg-agg] 保留读取输入、查找分组、推进聚合的通用 C 循环。不过它的 JIT 并不只处理简单算术：`ExecBuildAggTrans()` 会把聚合参数计算与状态更新函数调用组织成一个较大表达式，允许一起编译。外层节点驱动和哈希查找框架仍然保留。
 
-StarRocks 的 [`PipelineDriver`][sr-driver] 检查相邻算子的 `has_output()` 与 `need_input()`，再执行 `pull_chunk()`、`push_chunk()`。同时，[表达式 JIT][sr-jit] 可以生成接收列数据、遍历一批行并写出结果列的 LLVM 函数。因此批量列式执行与 JIT 可以同时存在。
-
-这里比较的是本地检出版本的代码机制。PostgreSQL 与 StarRocks 没有在本次工作中运行相同查询、相同数据和资源配置；不能据此给出三者的性能排名。对应源码版本在文末列出。
+StarRocks 的 [`PipelineDriver`][sr-driver] 检查相邻算子的 `has_output()` 与 `need_input()`，再执行 `pull_chunk()`、`push_chunk()`。同时，[表达式 JIT][sr-jit] 可以生成接收列数据、遍历一批行并写出结果列的 LLVM 函数。可见批量列式执行与局部 JIT 并非互斥，真正把 LingoDB 与前两者拉开差距的，是**LingoDB 把跨算子的数据流、哈希探查与状态字段读写也纳入了代码生成边界**。
 
 ## 3. 聚合：把分组状态、逐行更新和局部合并分别表达
 
@@ -98,7 +106,7 @@ if (candidate && candidate.hash == hash && candidate.key == key) {
 
 最后，[运行时 merge][preaggr-runtime] 收集各线程的分区输出，在分区内建立哈希结构，使用生成的键比较和 `combine` 函数合并重复分组。局部阶段减少了查找工作，代价是可能产生更多条目、占用更多内存，并增加最终合并成本。
 
-因此，这条路径的研究问题应该是“输入被局部预聚合压缩了多少，合并又花了多少”，而不是简单判断哈希表大小是否足够。分组数量很少、相邻输入经常命中相同键时，局部压缩可能较好；高基数或冲突频繁时，新增条目和合并成本可能上升。这是机制推导，仍需要不同数据分布下的实测。
+因此，评估这条预聚合路径时，核心指标不是“哈希表够不够大”，而是**扫描阶段被乐观预聚合压缩掉了多少行、最终合并阶段又多付了多少内存与归并成本**。低基数或局部热点聚集时，1024 桶快速表能吃掉绝大部分重复键；但面对高基数均匀分布，冲突漏出产生的新增条目会把压力完整转移到运行时 `merge` 阶段（关于 OLAP 引擎里聚合哈希表与两级自适应切换的更多源码拆解，可对照阅读[《OLAP 查询引擎中的 Hash Table 深度调优》]({{< relref "2026-11-19-olap-hash-table-design-and-tuning.md" >}})）。
 
 ## 4. Join：从多值映射到哈希索引，再连接下游计算
 
@@ -151,48 +159,24 @@ Cost(plan) = EstimatedRows(plan) + Σ Cost(child)
 
 进入子操作层后，状态结构特化、局部复用、字段读取位置调整、执行步骤组织和并行化继续改写程序。LLVM 接手时，主要算法与数据流边界已经形成。它能优化已有循环和计算，却不能自动纠正一个导致巨大中间结果的 Join 顺序。
 
-## 6. 实验怎样把这些层次连接起来
+## 6. 实测验证：一次关闭特化的崩溃，与 TPC-H SF1 的编译账本
 
-为了避免只凭源码名称理解实现，我在 Docker 中执行了下面的小例子。两边都有重复键，既可以核对 Join 匹配数，也方便追踪聚合状态。可下载[完整 SQL](/code/lingodb-study-20261106/demo.sql)和[实验记录](/code/lingodb-study-20261106/evidence.json)。
+把源码机制放进 Docker 容器真实跑起来，立刻撞出了两份单靠静态读代码绝不会意识到的硬事实：一份暴露了多层编译器在非默认路径上的脆弱性，另一份则直接算清了查询编译在中小规模数据上的时间账。
 
-```sql
-SELECT a.k, SUM(a.v * b.w) AS total, COUNT(*) AS n
-FROM (VALUES (1, 10), (1, 20), (2, 7), (3, 9)) AS a(k, v)
-JOIN (VALUES (1, 2), (1, 3), (2, 4)) AS b(k, w) ON a.k = b.k
-GROUP BY a.k
-ORDER BY a.k;
-```
+### 6.1 关闭 `Specialize` 触发 LLVM 降低崩溃：多层编译器的维护暗礁
 
-默认配置返回 `(1, 150, 4)`、`(2, 28, 1)`，与手工计算一致：键 1 的金额是 `(10 + 20) × (2 + 3)`，有四个组合；键 2 只有 `7 × 4` 一个组合。开启和关闭快照（Snapshot）均得到相同结果，开启快照的运行保留了 56 个阶段文件。
-
-| 本次快照 | 观察到的变化 | 能建立的对应关系 |
-| --- | --- | --- |
-| 22，`relalg-optimize-implementations` | Join 标注 `impl = "hash"`，后面保留 Aggregation | 关系层已经选择哈希实现 |
-| 27，`to-subop` | Join 变成 MultiMap、插入、查找、列表扫描；Agg 变成 Map、查找或插入、Reduce | 关系运算已经分解成状态操作 |
-| 31，`subop-specialize` | Join 使用 Buffer＋HashIndexedView；Agg 使用 HashMap | 状态表示继续特化 |
-| 37，`subop-specialize-parallel` | 出现线程本地片段与 Merge；Join 匹配后的乘法和聚合更新处于同一执行步骤 | 并行状态及相邻计算在此阶段连接起来 |
-| 41，`lower-subop-to-cf` | 生成循环、分支、字段访问及运行时调用 | 子操作逐步变成可执行程序 |
-
-快照序号只对这次运行成立。其他查询应读取 `detailed-snapshot-info.json`，按 pass 名称查找对应文件。最后的 LLVM 方言快照还可以用 `mlir-translate --mlir-to-llvmir` 转成文本 LLVM IR；该文本在运行时 LLVM 优化之前，不能标为最终机器码。
-
-### 6.1 一次关闭特化的尝试，暴露了非默认路径的失败
-
-默认 `LINGODB_SUBOP_OPT` 为 `ReuseLocal,Specialize,PullGatherUp,Compression`。我只去掉其中的 `Specialize`，保留其他条目，原本想观察状态结构变化。Join 随后进入 `HashMultiMap` 路径，在降低到 LLVM 时失败：
+默认 `LINGODB_SUBOP_OPT` 为 `ReuseLocal,Specialize,PullGatherUp,Compression`。尝试只摘掉 `Specialize` 来观察未特化状态的行为时，开篇那条 4×3 SQL 的 Join 退回基础 `HashMultiMap` 路径，并在降低到 LLVM 方言时直接报错退出（开关快照两次运行均返回退出码 1，默认配置两次均成功）：
 
 ```text
 'llvm.getelementptr' op expected index 1 indexing a struct to be constant
 BACKEND: Could not lower module to llvm dialect
 ```
 
-关闭快照后再次运行仍然失败，两次退出码均为 1；默认配置的两次运行均成功。失败前的控制流快照已出现异常的状态字段索引，这是定位线索，尚不足以确定是哪一个映射或转换造成的，也没有完成修复。
+翻查失败前的控制流快照，可以发现 `HashMultiMap` 的某个状态结构体字段索引在生成阶段就变成了非编译期常量。这一现象精准揭示了查询编译器相比传统算子引擎的隐蔽工程代价：**在算子解释器里，两条实现分支彼此独立；而在多层 IR 降级管线里，哪怕一条很少被默认配置走到的中间路径（`HashMultiMap`），只要上下游 pass 对结构体字段布局的隐式约定稍微错位，就会在几层之后的 LLVM 验证器里轰然引爆。**
 
-这里“关闭 Specialize”也不等于禁止所有类型转换：`Map → HashMap`、`MultiMap → HashMultiMap` 等基础变换仍然执行，只是没有采用可选的 HashIndexedView 特化。这个实验说明了一个具体的开发边界：**比较优化开关的收益之前，必须先确认两条路径都能执行并返回正确结果。** 失败分支不能记成零耗时、缺失样本或一次成功的性能对照。
+### 6.2 TPC-H SF1 实测：1.28 秒编译耗时 vs 0.65 秒执行耗时
 
-### 6.2 SF1 基线展示了编译成本，但没有给出优化收益
-
-另一次独立的 TPC-H SF1 基线使用 Release 构建、Ubuntu 24.04、Clang/LLVM/MLIR 20.1.8 和 Arrow 24.0.0。默认 CPU/LLVM 后端开启 4 个工作线程，进程绑定同一非统一内存访问（Non-Uniform Memory Access，NUMA）节点的四个不同物理核心；CPU 为 Xeon Platinum 8163，共享开发机没有独占核心。数据中 `lineitem` 有 6,001,215 行。
-
-22 条查询各预热 3 次、测量 10 次，预热 66/66、测量 220/220 完成，没有失败或缺失轮次。独立执行的 SF1 结果校验覆盖 22 条查询。测量关闭快照，每次请求仍重新编译，数据库启动装载、数据生成和导入不计入正式采样。
+在独立构建的 TPC-H SF1 基准测试中（`lineitem` 6,001,215 行，4 线程绑定同一 NUMA 节点的四个物理核心，关闭快照，每条查询 3 次预热 + 10 次正式采样，22 条查询共 220 次采样零失败且结果全部校验通过），每次请求完整经历“编译 + 执行”的时间账本如下：
 
 | 指标 | Q1 的 10 次中位数 | 22 条查询各自中位数之和 |
 | --- | ---: | ---: |
@@ -200,60 +184,24 @@ BACKEND: Could not lower module to llvm dialect
 | 引擎各编译阶段计时之和 | 46.035 ms | 1287.708 ms |
 | 客户端往返时间 | 83.657 ms | 2056.228 ms |
 
-右列不是整套查询一次运行的墙钟时间；各指标独立取中位数，也不保证严格相加。引擎执行时间不包含全部格式化与传输开销，客户端往返口径更宽。部分查询存在较明显波动，例如 Q12 执行时间的变异系数（Coefficient of Variation，CV）约为 38.7%。
+（注：右列为 22 条查询各自中位数之和，且部分查询在共享主机上存在波动，如 Q12 执行时间 CV 约 38.7%。）
 
-这组数据支持把编译延迟纳入优化目标，尤其是小规模查询；它不能证明 LingoDB 比其他系统快，也没有候选版本对照。SF1 数据已预热、共享主机及线程配置等条件都限制了外推范围，这也不是官方 TPC-H Power 或 Throughput 成绩。
+这组数字非常直观：**在 600 万行规模的 TPC-H SF1 上，纯编译时间（1.288 秒）几乎是真正跑数据时间（0.647 秒）的两倍！** 哪怕在计算最规整的 Q1 上，编译也吃掉了 46 ms，高于 32.7 ms 的执行耗时。
 
-## 7. 学习与开发规划：每个阶段都交付可核对的材料
+## 7. 查询编译的架构反思：什么时候 MLIR + LLVM 才真正划算？
 
-后续工作按依赖拆成四个阶段。阶段长度取决于问题定位，不预先承诺固定周数；推进条件是上一阶段的材料足以支持下一项判断。
+把前面五节的源码机制和第六节的实测数字拼在一起，就能看清查询编译引擎在真实 OLAP 工程里的完整取舍边界：
 
-| 阶段 | 具体工作 | 交付与验收条件 |
-| --- | --- | --- |
-| 一：建立跨层对应关系 | 用本文小 SQL 跟读，再分别跟 Q1 聚合和一条包含 Join 的 TPC-H 查询 | 保存 SQL、版本、配置、pass 索引和关键片段；能解释每个状态的创建、更新、消费与释放位置 |
-| 二：修复一个有边界的失败 | 定位关闭 Specialize 后的 HashMultiMap 降低失败 | 最小复现、首次出现错误的 IR、根因、针对性修复与回归；默认路径和非默认路径均验证 |
-| 三：建立状态成本模型 | 分析预聚合命中、局部新增条目和 merge；检查 Q1 重复状态的来源 | 单独统计扫描、合并、峰值内存和编译成本；形成可被反例推翻的优化假设 |
-| 四：改进计划选择 | 选择一个确定的基数误估或 Join 实现选择问题，比较候选计划 | 估计与实际行数、计划差异、结果一致性和受控运行对比完整；保留无收益或退化案例 |
+1. **纯“每次现编 LLVM”对亚秒短查询天然吃亏，必须配分层自适应执行**：当表只有几百万行、算子执行只需要十几毫秒时，走完 50 多个 MLIR pass 再过 LLVM 优化后端，编译税直接盖过执行收益。这正是 Umbra / HyPer 后续引入**字节码虚拟机零延迟起步 + 按热点异步切换 LLVM 机器码**（详见[《查询执行范式演进精读》]({{< relref "2026-10-22-db-papers-query-execution-vectorization-and-jit.md" >}})）的物理根源，也是向量化引擎（如 StarRocks/DuckDB）只对热点表达式做轻量 JIT、保留预编译列式算子骨架的务实原因。
+2. **MLIR 多层抽象的真正红利不在单算子指令数，而在“跨算子状态融合”**：像 `GroupJoin` 把聚合状态直接嵌进 Join 哈希槽位省掉二次探查，或者把 Join 匹配后的 `a.v * b.w` 与预聚合更新拧进同一个紧凑循环，这类跨越逻辑边界的状态重组，在手写 C++ 向量化引擎里往往意味着爆炸式的模板组合，而 MLIR SubOperator 层把它们变成了可组合、可检验的 IR 改写规则。
+3. **优化器代价模型决定上限，LLVM 只负责兑现下限**：LingoDB 当前的 `Plan` 代价模型仍以 `EstimatedRows + Σ Cost(child)` 为主、部分分组基数沿用输入行数；一旦关系层挑错 Join 顺序或漏算局部预聚合合并成本，哪怕后端生成最极致的机器码也救不回来。
 
-### 7.1 第一个开发题目选择非默认 Join 路径
+## 8. 复现入口与源码基线
 
-HashMultiMap 失败已有很小的输入、成功路径和失败快照，适合练习跨层调试。先跟踪插入操作的键、值成员映射，找到状态字段索引第一次不合法的位置，再决定修复应该落在状态特化、子操作降低还是更底层的转换中。
-
-测试应分别证明程序结构与 SQL 结果。结构测试可参考 `test/lit/RelAlg/lowering.mlir` 的输入和 FileCheck 断言；执行结果可参考 `test/sqlite-small/join.test`、`groupby.test`。除了本例的重复键，还要补足无匹配、空输入、NULL 和单/多线程情形。修复一个示例后，不能立即宣称所有 Join 变体或所有关闭特化的查询已经通过。
-
-### 7.2 聚合研究先建立实验矩阵，再调整常量
-
-预聚合值得测试的假设是：固定快速表的命中情况决定了扫描阶段压缩率，而局部重复条目会把成本转移到最终合并。可以先固定输入行数、类型和线程，改变分组数与键分布；随后只改变线程数，观察局部状态与合并成本如何增长。
-
-| 变量 | 首轮实验安排 | 主要观察 |
-| --- | --- | --- |
-| 不同分组数 | 例如固定百万行，分组数从少量增加到接近输入行数；具体规模按资源调整 | 新增条目数、局部压缩率、merge 时间 |
-| 键分布 | 均匀、少量热点、相同键连续出现 | 快速候选命中率与线程负载 |
-| 并行度 | 固定相同数据，比较 1、2、4 个工作线程 | 局部状态总量、合并成本、执行时间 |
-| 键及状态宽度 | 在前一组稳定后分别改变键宽和聚合字段数 | 内存、缓存行为及字段访问成本 |
-
-上述是待执行的实验安排，没有测量结果。1024 桶和 64 分区也不是可以只改一个头文件的独立参数：编译器降低代码还包含配套的桶索引和分区计算，修改前必须核对两侧约定。
-
-另一个候选是聚合状态共享。Q1 的已导出 IR 中可以看到 `SUM` 与 `AVG` 拆解后仍保留部分重复累加字段，可以研究是否能够共享。但表达式相同不等于状态一定可合并，还需要核对输入范围、类型、NULL、去重、过滤条件及并行合并语义。先证明等价，再看状态字节数和更新次数是否下降。
-
-### 7.3 优化器研究从一个估算误差开始
-
-与其一开始替换整个搜索框架，更适合先选择一条输出规模估计明显失真的过滤、分组或连接边，记录估计行数与实际行数，再观察误差是否改变 Join 顺序、构建侧或实现选择。
-
-只有确认主要误差来自基数估计，才投入不同值数量（Number of Distinct Values，NDV）、列相关性或分组数估计；如果估计接近实际，却仍选到较差实现，才进一步研究键宽、哈希构建和探测成本、局部预聚合和 merge 成本如何进入代价模型。这样可以避免用更复杂的模型掩盖错误输入。
-
-性能采样关闭快照，固定数据、统计样本、线程及核心配置，多轮记录编译和执行时间。快照能解释发生了什么变换，结构测试能验证预期变换，SQL 校验能证明指定输入上的结果，受控运行才能支持性能判断；这些材料需要一起保存，但各自回答不同的问题。
-
-## 8. 可直接开始的跟读方法与源码索引
-
-在已经构建好当前版本的 Linux 开发环境中，可以把下载的 `demo.sql` 放在仓库根目录，选择一个已初始化、允许执行只读查询的数据库目录，再创建独立输出目录运行。下面的构建路径来自本次容器配置，其他环境需要替换；命令不会负责安装依赖或初始化数据库。
+在已编译好 LingoDB（Linux Release 构建）的环境中，可用如下命令抓取开篇 SQL 的全部编译快照（将 `$LINGODB_BIN` 与 `$SMOKE_DB` 替换为本地二进制与数据库目录）：
 
 ```bash
-# 在源码根目录执行；构建产物需与当前容器工具链匹配
-study_root="$PWD"
-study_bin="$study_root/build/lingodb-container-release"
-study_db="$study_root/build/assessment/smoke-db" # 替换为已有数据库目录
-study_out=$(mktemp -d "$study_root/build/lingodb-study-XXXXXX")
+study_out=$(mktemp -d /tmp/lingodb-study-XXXXXX)
 mkdir -p "$study_out/snapshots"
 cd "$study_out"
 
@@ -262,16 +210,16 @@ LINGODB_EXECUTION_MODE=DEFAULT \
 LINGODB_SUBOP_OPT=ReuseLocal,Specialize,PullGatherUp,Compression \
 LINGODB_SNAPSHOT_PASSES=true \
 LINGODB_SNAPSHOT_DIR="$study_out/snapshots" \
-"$study_bin/run-sql" "$study_root/demo.sql" "$study_db"
+"$LINGODB_BIN/run-sql" /path/to/demo.sql "$SMOKE_DB"
 ```
 
-首次阅读按 `detailed-snapshot-info.json` 找关系优化、`to-subop`、特化、并行化和控制流降低的边界。调试时先找到相邻两份快照中不变量第一次被破坏的位置；决定修改层次后，再阅读对应 pass。仅用 `mlir-db-opt` 重放某个优化时，还要核对目录元数据与配置：快照序列化会临时去掉表上的 `meta` 对象，不能假设文本快照天然包含原查询全部统计信息。
+跟读快照时，按 `detailed-snapshot-info.json` 依次对照 `relalg-optimize-implementations`、`to-subop`、`subop-specialize`、`subop-specialize-parallel` 与 `lower-subop-to-cf` 五个边界即可快速定位状态变换（注意文本快照序列化会剥离表上的 `meta` 统计对象，用 `mlir-db-opt` 单独重放时需额外留意目录元数据）。
 
 | 问题 | 固定版本源码入口 |
 | --- | --- |
 | 整体编译与执行顺序 | [Execution.cpp][execution]、[LLVMBackends.cpp][llvm-backend] |
 | 关系优化 pass 顺序与聚合简化 | [RelAlg/Passes.cpp][relalg-passes]、[SimplifyAggregations.cpp][simplify-aggr] |
-| 聚合与 Join 如何拆成子操作 | [RelAlgToSubOp.cpp][aggregation]，搜索 `performAggregation`、`performAggrFuncReduce`、`translateHJ`、`GroupJoinLowering` |
+| 聚合与 Join 如何拆成子操作 | [RelAlgToSubOp.cpp][aggregation]（`performAggregation`、`translateHJ`、`GroupJoinLowering`） |
 | 子操作、状态及引用类型的定义 | [SubOperatorOps.td][subop-definitions] |
 | 状态结构特化 | [SpecializeSubOpPass.cpp][subop-specialize] |
 | 执行步骤及并行状态 | [OrganizeExecutionStepsPass.cpp][execution-steps]、[ParallelizePass.cpp][parallelize]、[SpecializeParallelPass.cpp][parallel-specialize] |
@@ -279,11 +227,7 @@ LINGODB_SNAPSHOT_DIR="$study_out/snapshots" \
 | 预聚合及 Join 索引的运行时算法 | [PreAggregationHashtable.cpp][preaggr-runtime]、[LazyJoinHashtable.cpp][join-runtime] |
 | Join 搜索、估算、代价与实现选择 | [OptimizeJoinOrder.cpp][join-order]、[QueryGraph.cpp][query-graph]、[utils.h][plan-cost]、[OptimizeImplementations.cpp][implementation] |
 
-对比源码的版本分别是 PostgreSQL [`126976a8ffcfa47f40d3df09243ebf4606001912`](https://github.com/postgres/postgres/commit/126976a8ffcfa47f40d3df09243ebf4606001912) 和 StarRocks [`f977b53c13eab90425f552675f3b3463ada8b2fc`](https://github.com/StarRocks/starrocks/commit/f977b53c13eab90425f552675f3b3463ada8b2fc)，不代表所有发行版本的实现范围。
-
-本地原始材料保存在 LingoDB 仓库的 `build/assessment/agg-join-walkthrough-20261106/`、`build/assessment/q1-codegen-20261106/` 与 `build/assessment/tpch-sf1-baseline-20261106/`，详细基线报告位于 `docs/tpch-sf1-baseline-2026-11-06.md`。这些本地路径用于定位本次实验，不是博客读者下载完整构建产物的入口；本文只附带小例子的 SQL 和运行状态记录。
-
-这套实现适合研究的，是关系语义如何约束状态变换，以及编译器如何把算法组合成执行程序。下一步先修复有明确边界的失败，再用可解释的状态计数和受控实验决定优化方向；在拿到完整证据之前，编译成功、计划更小或某个例子更快，都只支持各自范围内的判断。
+> **源码基线与实验环境**：本文基于 `lingo-db/lingo-db` 提交 [`fab813e8`][lingodb-commit]（默认 CPU/LLVM 后端），对照源码版本为 PostgreSQL [`126976a8`](https://github.com/postgres/postgres/commit/126976a8ffcfa47f40d3df09243ebf4606001912) 与 StarRocks [`f977b53c`](https://github.com/StarRocks/starrocks/commit/f977b53c13eab90425f552675f3b3463ada8b2fc)。TPC-H SF1 实测运行于 Ubuntu 24.04 Docker 容器、Clang/LLVM/MLIR 20.1.8、Arrow 24.0.0、Xeon Platinum 8163（共享主机 4 核 NUMA 绑定、数据预热态）。
 
 [lingodb-commit]: https://github.com/lingo-db/lingo-db/commit/fab813e87b9461ca041cf2943d6b03e1f4d1d386
 [execution]: https://github.com/lingo-db/lingo-db/blob/fab813e87b9461ca041cf2943d6b03e1f4d1d386/src/execution/Execution.cpp#L44

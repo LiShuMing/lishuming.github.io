@@ -116,7 +116,7 @@ MaxCompute 最早用自研的 **Fuxi（伏羲，VLDB 2014）** 分布式调度�
 
 在存储与生态边界上，MaxCompute 在 2024–2026 年完成了“闭源自保”与“对外开放”的双向改造：
 
-- **从 AliORC 到自研 Delta Table + Delta Live MV**：列存格式经历 CFile1 $\rightarrow$ CFile2 $\rightarrow$ **AliORC**（结合约 6.5 倍平均压缩比、自适应字典与热温冷分层存储）后，引入基于 Merge-On-Read（`BaseFile + DeltaFile`）的自研 **Delta Table**（支持主键 Upsert/Delete、Read Committed 事务与 Time Travel 时间旅行），并由托管的 **Storage Service** 自动做小文件合并与聚簇排序。配合由 Tempura 演化而来的 **Delta Live MV（动态物化视图）**，系统可自动捕获源 Delta 表 CDC 增量，仅重算增量部分，支撑双流 Join/Aggregate/Window 等算子的分钟级近实时数仓加工。
+- **从 AliORC 到自研 Delta Table + Delta Live MV**：列存格式经历 CFile1 \(\rightarrow\) CFile2 \(\rightarrow\) **AliORC**（结合约 6.5 倍平均压缩比、自适应字典与热温冷分层存储）后，引入基于 Merge-On-Read（`BaseFile + DeltaFile`）的自研 **Delta Table**（支持主键 Upsert/Delete、Read Committed 事务与 Time Travel 时间旅行），并由托管的 **Storage Service** 自动做小文件合并与聚簇排序。配合由 Tempura 演化而来的 **Delta Live MV（动态物化视图）**，系统可自动捕获源 Delta 表 CDC 增量，仅重算增量部分，支撑双流 Join/Aggregate/Window 等算子的分钟级近实时数仓加工。
 - **OpenLake 与 Storage API（打破闭源接口）**：通过 **DLF（Data Lake Formation）** 统一纳管 OSS 上的 Paimon / Iceberg / Parquet 外部表；同时对外开放基于 **Apache Arrow** 的高性能列式 **Storage API**，在服务端就地完成列裁剪与谓词下推后再高吞吐吐给 Spark、Flink、Hologres 或 StarRocks，取代早期重序列化开销的 HTTP Tunnel。
 - **MaxFrame 与 Object Table（AI-Native 底座）**：分布式的 Python 计算框架 **MaxFrame** 彻底接替了早期需要单独维护集群的 Mars，直接将 Pandas/Scikit-learn 计算图提交给 MaxCompute Serverless 池执行。而面对自动驾驶和具身智能场景下 OSS 里海量的图片、视频与 PDF，传统外部表既不能感知对象大小做均匀切分，每次查询远程 List 目录又极慢；**Object Table（对象表）** 将 OSS 非结构化对象的路径、大小、修改时间等元信息**版本化缓存为结构化元数据表**，让 SQL 优化器能直接对非结构化文件做谓词下推与分布式并发切分，并调度自定义容器镜像 UDF 或内置 `AI Function`、`VECTOR_SEARCH` 完成清洗与特征向量化。
 
@@ -126,7 +126,12 @@ MaxCompute 最早用自研的 **Fuxi（伏羲，VLDB 2014）** 分布式调度�
 
 看完两者的能力图谱，一个很自然的问题是：Hologres 在做动态表、湖表镜像与 Serverless 计算，MaxCompute 也在做 Delta Live MV、MaxQA 秒级交互查询与向量函数——它们未来会合并成一套引擎吗？
 
-从系统底层物理约束来看，**用户心智与湖仓元数据（DLF）正在加速统一，但底层运行时内核几乎不可能合二为一**。原因在于双方在四条底线问题上做出了截然相反的架构选择：
+把两条真实业务请求并排放进两套引擎的内部路径走一遍，答案就会瞬间清晰：
+
+- **请求 A（在线 0.3 ms 主键点查 + 5 ms 混合检索）**：推荐服务查 `SELECT user_tags FROM profile WHERE uid = 10086`，或带租户权限过滤的 Top-10 向量召回。在 Hologres 里，前端一眼认出主键点查直接切入 **Fixed Plan**，完全绕开耗时的 CBO 搜索，经一次哈希直达对应 Shard；**HOS 协程**在本地 NVMe Block Cache / MemTable 行存（或内存常驻的 HGraph + RabitQ 导航图）里零切换拿回结果。这条路径连 2 毫秒的优化器编译税或一次磁盘 Shuffle 落盘都付不起。
+- **请求 B（凌晨 500 TB 多表关联 ETL）**：全量 `store_sales` 关联商品与用户维表做宽表聚合。在 MaxCompute 里，优化器愿意花掉几百毫秒跑 **CBO + HBO 历史统计 + LOAM 模型**，只要把执行计划算准就能省下 30% 的上万核时账单；执行层通过 **Fuxi DAG 2.0 Bubble** 切开故障域，中途哪怕坏掉几台机器，也只需重算受损 Bubble 边界内的局部任务。如果把这条作业硬塞进查询级全图重跑的交互 MPP 内核里，在万机规模的常态故障率下它大概率永远收敛不了。
+
+正因为这两类负载在物理边界上针锋相对，**用户心智与湖仓元数据（DLF）正在加速统一，但底层运行时内核几乎不可能合二为一**。双方在四条底线问题上做出了截然相反的架构选择：
 
 | 核心设计权衡 | Hologres 的取舍（低延迟与高并发优先） | MaxCompute 的取舍（吞吐、容错与 TCO 优先） | 不可合并的物理根源 |
 | :--- | :--- | :--- | :--- |

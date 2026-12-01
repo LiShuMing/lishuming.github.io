@@ -32,7 +32,7 @@ math: true
 
 在一台 64 核服务器上运行高并发 C++ 计算引擎，工程师往往会在第一时间撞上几件“反教科书”的现实：并发度刚拉到 32 线程，`perf top` 榜首不是业务算子而是 `glibc` 内部的 `__lll_lock_wait` 与 `_int_malloc`；一波大 SQL 跑完、逻辑存活对象只剩 2 GB，容器 RSS 却死死停在 40 GB 直到触发 `OOMKilled`；翻开 **Meta Velox**、**ClickHouse** 或 **DuckDB** 的源码，核心热路径几乎一致抛弃了 `std::shared_ptr`、`std::unordered_map`、`std::list`、`std::sort` 与全局 `new`/`malloc`。
 
-这些取舍很少源于渐近时间复杂度 $O(N \log N)$ 或 $O(1)$ 的优劣，而是被现代硬件的四把物理标尺逼出来的：**多核锁竞争与 64B 缓存行一致性（Cache Coherency）**、**TLB 覆盖率与核间 Shootdown**、**不可预测分支引发的流水线冲刷**，以及**随机小块写带来的存储放大**。下文沿着“用户态分配器与引擎内存治理 → 数据面句柄与两阶段多态 → 内核核心数据结构”的自底向上脉络，把这套 C++ 系统底座拆解清楚。
+这些取舍很少源于渐近时间复杂度 \(O(N \log N)\) 或 \(O(1)\) 的优劣，而是被现代硬件的四把物理标尺逼出来的：**多核锁竞争与 64B 缓存行一致性（Cache Coherency）**、**TLB 覆盖率与核间 Shootdown**、**不可预测分支引发的流水线冲刷**，以及**随机小块写带来的存储放大**。下文沿着“用户态分配器与引擎内存治理 → 数据面句柄与两阶段多态 → 内核核心数据结构”的自底向上脉络，把这套 C++ 系统底座拆解清楚。
 
 ---
 
@@ -140,16 +140,16 @@ Linux 默认的 `glibc malloc`（`ptmalloc2`）为了适配多核，在 `dlmallo
 
 | 算法 | 核心机制 | 工程优势 | 代价与局限 |
 | :--- | :--- | :--- | :--- |
-| **LRU-K（如 LRU-2）** | 记录倒数第 $K$ 次访问时间；未满 $K$ 次留在历史队列，满 $K$ 次才进主缓存 | 精准过滤单次顺序全表扫描 | 需额外维护 Ghost History Map，堆维护淘汰需 $O(\log N)$ |
-| **2Q / InnoDB Midpoint** | 拆分为 Young 区（5/8）与 Old 区（3/8），新页插入交界处，驻留超冷却时间再访问才晋升 | 严格 $O(1)$，实现极简，有效防大表扫描 | 比例与冷却窗口依赖静态配置，无法感知长期频次分布 |
-| **传统 LFU** | 按精确访问频次分桶淘汰（双层双向链表可做到 $O(1)$） | 稳态热点命中率极高 | 存在**历史包袱（Aging）**：旧热点即便彻底变冷也长期占坑 |
+| **LRU-K（如 LRU-2）** | 记录倒数第 \(K\) 次访问时间；未满 \(K\) 次留在历史队列，满 \(K\) 次才进主缓存 | 精准过滤单次顺序全表扫描 | 需额外维护 Ghost History Map，堆维护淘汰需 \(O(\log N)\) |
+| **2Q / InnoDB Midpoint** | 拆分为 Young 区（5/8）与 Old 区（3/8），新页插入交界处，驻留超冷却时间再访问才晋升 | 严格 \(O(1)\)，实现极简，有效防大表扫描 | 比例与冷却窗口依赖静态配置，无法感知长期频次分布 |
+| **传统 LFU** | 按精确访问频次分桶淘汰（双层双向链表可做到 \(O(1)\)） | 稳态热点命中率极高 | 存在**历史包袱（Aging）**：旧热点即便彻底变冷也长期占坑 |
 | **W-TinyLFU** | 1% Window LRU + Count-Min Sketch 准入过滤器 + 99% 分段 LRU（Probation 20% + Protected 80%） | 兼顾突发流量与长期频次，元数据极省 | 需要周期性衰减 Sketch，并维护动态调参逻辑 |
 
-W-TinyLFU 的巧妙之处在于用 **Count-Min Sketch（CMS）** 作准入门卫：Window LRU 淘汰的候选者必须与主缓存 Probation 区的 Victim 比拼频次，仅当 $Freq(\text{Candidate}) > Freq(\text{Victim})$ 才准许替换。每个计数器仅占 **4 bits**（上限 15），单个 `uint64_t` 塞下 16 个计数器；每当采样数达到阈值 $W$，一条位运算 `word = (word >> 1) & 0x7777777777777777ULL` 即可让整字频率同时折半衰减（Aging），极低成本清退旧热点。
+W-TinyLFU 的巧妙之处在于用 **Count-Min Sketch（CMS）** 作准入门卫：Window LRU 淘汰的候选者必须与主缓存 Probation 区的 Victim 比拼频次，仅当 \(Freq(\text{Candidate}) > Freq(\text{Victim})\) 才准许替换。每个计数器仅占 **4 bits**（上限 15），单个 `uint64_t` 塞下 16 个计数器；每当采样数达到阈值 \(W\)，一条位运算 `word = (word >> 1) & 0x7777777777777777ULL` 即可让整字频率同时折半衰减（Aging），极低成本清退旧热点。
 
 进入存储引擎 Buffer Pool 与 LLM 推理底座后，淘汰逻辑还必须服从两条硬约束：
 1. **Pin Count 保护与异步刷盘解耦**：算子正在扫描的页维护 `pin_count > 0`，绝不可被驱逐；淘汰脏页前必须保证对应 WAL 先落盘（WAL-before-Data），且严禁持有缓存分片锁执行磁盘写入——应先将页标为 `IO_IN_PROGRESS` 并摘出候选链，释放锁后再异步刷盘。
-2. **前缀树叶到根级联淘汰（RadixAttention / Prefix Cache）**：LLM 共享 System Prompt 或多轮对话形成前缀树，子节点 KV Block 强依赖父节点，节点可驱逐不变量收紧为 `ref_count == 0 && children.empty()`。工程上让侵入式 LRU 仅挂载当前可驱逐的叶子节点；每当叶子被 `Evict()` 摘除时顺带检查其父节点是否变为空壳，若是则立即推入 LRU 队列，保持严格 $O(1)$ 级联回收（`xlab` 仓库 `prefix_cache_lru.h` 实现了这一机制）。
+2. **前缀树叶到根级联淘汰（RadixAttention / Prefix Cache）**：LLM 共享 System Prompt 或多轮对话形成前缀树，子节点 KV Block 强依赖父节点，节点可驱逐不变量收紧为 `ref_count == 0 && children.empty()`。工程上让侵入式 LRU 仅挂载当前可驱逐的叶子节点；每当叶子被 `Evict()` 摘除时顺带检查其父节点是否变为空壳，若是则立即推入 LRU 队列，保持严格 \(O(1)\) 级联回收（`xlab` 仓库 `prefix_cache_lru.h` 实现了这一机制）。
 
 ---
 
@@ -161,7 +161,7 @@ W-TinyLFU 的巧妙之处在于用 **Count-Min Sketch（CMS）** 作准入门卫
 
 在 SPSC 队列里，`write_idx_` 只有生产者修改，`read_idx_` 只有消费者修改，完全不需要任何 CAS（Compare-And-Swap）原子交换指令：生产者只需 `load(read_idx_, acquire)` 判断未满，写入数据后 `store(write_idx_ + 1, release)`；在 x86 架构上，`acquire/release` 甚至不产生额外的内存栅栏指令开销。进一步的优化叫 **Shadow Index（本地索引缓存）**：生产者自己在本地存一份 `cached_read_idx_`，只要发现空间还够，连跨核读取 `read_idx_` 的动作都省掉，直到看似写满时才真正去同步一次最新的消费者进度。
 
-但到了 MPMC 场景，只靠全局的 `head` 和 `tail` 两个原子索引就会直接崩溃。设想生产者 $P_1$ 和 $P_2$ 同时用 `fetch_add` 抢到了槽位 `0` 和 `1`，$P_2$ 很快写完了槽位 `1`，而 $P_1$ 恰好被操作系统切走还没写槽位 `0`。如果消费者只看 `tail` 已经推进到了 `2` 就去读槽位 `0`，读到的将是未初始化的脏内存。
+但到了 MPMC 场景，只靠全局的 `head` 和 `tail` 两个原子索引就会直接崩溃。设想生产者 \(P_1\) 和 \(P_2\) 同时用 `fetch_add` 抢到了槽位 `0` 和 `1`，\(P_2\) 很快写完了槽位 `1`，而 \(P_1\) 恰好被操作系统切走还没写槽位 `0`。如果消费者只看 `tail` 已经推进到了 `2` 就去读槽位 `0`，读到的将是未初始化的脏内存。
 
 工业界最经典的解法是 **Dmitry Vyukov 有界 MPMC 队列**（`xlab` 仓库的 `cc/cclab/src/common/queue/mpmc_queue.h` 即采用此设计）：让每个槽位 `cell_t` 自己携带一个单调递增的原子序号 `std::atomic<size_t> sequence_`，初始化时 `buffer_[i].sequence_ = i`。
 
@@ -212,10 +212,10 @@ cell->sequence_.store(pos + 1, std::memory_order_release); // 发布数据就绪
 
 ### 5.1 Introsort 的瓶颈与 PDQSort / Radix Sort 的突围
 
-GCC 标准库的 `std::sort` 采用 Introsort（快排为主，递归深度超 $2\log_2 N$ 切堆排序兜底，小数组切插入排序）。它在工程中有两个显著短板：面对大量重复值（如低基数维度列）时二路分区依然产生过多无效交换；更重要的是，经典快排内层循环的 `if (a[i] < pivot)` 分支在随机数据下有一半概率预测失败，每一次失败都会清空现代 CPU 长达十余级的指令流水线。
+GCC 标准库的 `std::sort` 采用 Introsort（快排为主，递归深度超 \(2\log_2 N\) 切堆排序兜底，小数组切插入排序）。它在工程中有两个显著短板：面对大量重复值（如低基数维度列）时二路分区依然产生过多无效交换；更重要的是，经典快排内层循环的 `if (a[i] < pivot)` 分支在随机数据下有一半概率预测失败，每一次失败都会清空现代 CPU 长达十余级的指令流水线。
 
 - **PDQSort（Pattern-Defeating Quicksort）**：针对上述痛点引入了 **BlockQuicksort 无分支分区**——先用无条件算术逻辑批量比较 64 个元素并将需要交换的下标写进一个定长栈上偏移数组，随后再成对交换，彻底抹平了分支预测惩罚；同时在检测到连续相等 Pivot 时自动切换为三路分区，遇到全相等列直接线性时间收敛。
-- **Radix Sort（基数排序）与保序编码（Order-Preserving Normalization）**：比较排序的理论下界是 $\Omega(N \log N)$，而按 8-bit 或 11-bit 分桶的 LSD/MSD Radix Sort 复杂度是 $O(W \cdot N)$。为了让任意类型都能走 Radix Sort，数据库内核会对 Key 做保序位变换：
+- **Radix Sort（基数排序）与保序编码（Order-Preserving Normalization）**：比较排序的理论下界是 \(\Omega(N \log N)\)，而按 8-bit 或 11-bit 分桶的 LSD/MSD Radix Sort 复杂度是 \(O(W \cdot N)\)。为了让任意类型都能走 Radix Sort，数据库内核会对 Key 做保序位变换：
   - 有符号整数 `int64_t` 将最高位（符号位）异或 `1`（`u ^ (1ULL << 63)`），负数即自然排在正数前；
   - IEEE-754 浮点数 `double` 若符号位为 `1`（负数）则按位全部取反，若符号位为 `0`（正数）则仅翻转最高位（并预先统一 `-0.0` 与 `NaN` 的位置），从而让任意浮点数可以直接按无符号整数甚至字节序直接比较；
   - 多列混合排序（如 `ORDER BY c1 ASC, c2 DESC NULLS LAST`）则根本不会拿行号数组 `perm[i]` 去各列里做随机 Gather 比较，而是先将排序键拼接编码为定长的 **Normalized Prefix Key**（带 `NULL` 标记位、大端序翻转整数以及字符串前 8~12 字节截断，降序字段整体按位取反），把复杂的多列比较直接降维成紧凑连续数组上的定长整数比较与 MSD 基数排序；仅当固定前缀完全相等时，才顺着尾随指针去比对完整字符串后缀。
@@ -226,10 +226,10 @@ GCC 标准库的 `std::sort` 采用 Introsort（快排为主，递归深度超 $
 
 当数据量超出内存预算、必须溢写磁盘归并多路有序文件（Runs）时，工程重心转向减少比较次数和掩盖磁盘 I/O 延迟：
 
-1. **为什么 $K$-路归并用败者树（Loser Tree）不用小顶堆？**  
-   在含 $K$ 路输入的 `std::priority_queue` 中，每次弹出最小值再塞入新元素做下滤（Sift-Down），每往下一层都要先比较**左右两个子节点谁更小**，再拿胜出者跟父节点比，共需 $2 \log_2 K$ 次比较。而**败者树**把每一轮的败者留在内部节点，胜者一路向上只与父节点保存的败者单挑，精确只需 $\log_2 K$ 次比较——当排序键是较长的字符串或复合结构时，比较次数直接减半，且树节点数组大小固定、Cache 局部性极佳。
-2. **扇入比 $K$ 的 I/O 权衡与 Block-Max 异步预读**：  
-   给定可用缓冲内存 $M$，若同时归并 $K$ 路，每路分到的 Read Buffer 只有 $M/K$。扇入过大导致每次读盘粒度太小、随机 I/O 退化；扇入太小则增加总归并趟数 $\lceil \log_K(N/M) \rceil$ 放大写磁盘量。在 NVMe SSD 上工程经验通常取 $K \in [64, 256]$ 以保证单次异步预读块在 $256\text{KB} \sim 1\text{MB}$ 以上。更进一步，预读调度器不应平均轮询 $K$ 路，而是直接比较这 $K$ 路当前内存块末尾元素的最大值（**Run Max-Key Prediction**）——谁当前块的最大键最小，谁的缓冲区就一定会最先被耗尽，优先对其发起双缓冲异步 `io_uring` 预读。
+1. **为什么 \(K\)-路归并用败者树（Loser Tree）不用小顶堆？**  
+   在含 \(K\) 路输入的 `std::priority_queue` 中，每次弹出最小值再塞入新元素做下滤（Sift-Down），每往下一层都要先比较**左右两个子节点谁更小**，再拿胜出者跟父节点比，共需 \(2 \log_2 K\) 次比较。而**败者树**把每一轮的败者留在内部节点，胜者一路向上只与父节点保存的败者单挑，精确只需 \(\log_2 K\) 次比较——当排序键是较长的字符串或复合结构时，比较次数直接减半，且树节点数组大小固定、Cache 局部性极佳。
+2. **扇入比 \(K\) 的 I/O 权衡与 Block-Max 异步预读**：  
+   给定可用缓冲内存 \(M\)，若同时归并 \(K\) 路，每路分到的 Read Buffer 只有 \(M/K\)。扇入过大导致每次读盘粒度太小、随机 I/O 退化；扇入太小则增加总归并趟数 \(\lceil \log_K(N/M) \rceil\) 放大写磁盘量。在 NVMe SSD 上工程经验通常取 \(K \in [64, 256]\) 以保证单次异步预读块在 \(256\text{KB} \sim 1\text{MB}\) 以上。更进一步，预读调度器不应平均轮询 \(K\) 路，而是直接比较这 \(K\) 路当前内存块末尾元素的最大值（**Run Max-Key Prediction**）——谁当前块的最大键最小，谁的缓冲区就一定会最先被耗尽，优先对其发起双缓冲异步 `io_uring` 预读。
 
 ---
 
@@ -246,7 +246,7 @@ GCC 标准库的 `std::sort` 采用 Introsort（快排为主，递归深度超 $
 
 ### 6.2 突破二分硬件瓶颈：Branchless、Eytzinger 布局与页内 SIMD
 
-标准二分的前 $\log_2 N - 4$ 步跨度很大，几乎步步 L3 Cache Miss，且 `if (arr[mid] < target)` 有一半概率触发分支预测失败。工程上有三种逐层递进的硬件加速写法：
+标准二分的前 \(\log_2 N - 4\) 步跨度很大，几乎步步 L3 Cache Miss，且 `if (arr[mid] < target)` 有一半概率触发分支预测失败。工程上有三种逐层递进的硬件加速写法：
 
 ```cpp
 // 无分支二分 + 双路硬件预取（编译为单条 cmov 指令）
@@ -279,16 +279,16 @@ return (base - arr) + (*base < target);
 
 ### 7.1 Roaring Bitmap 的二级分桶与自适应容器
 
-传统纯 `Bitset` 哪怕只存一个大整数 `100,000,000` 也要占用 12MB；而早期的 WAH/EWAH 游程压缩位图虽然省空间，却丧失了 $O(1)$ 随机定位能力，集合求交必须从头流式解码。
+传统纯 `Bitset` 哪怕只存一个大整数 `100,000,000` 也要占用 12MB；而早期的 WAH/EWAH 游程压缩位图虽然省空间，却丧失了 \(O(1)\) 随机定位能力，集合求交必须从头流式解码。
 
-**Roaring Bitmap** 将 32 位无符号整数拆为高 16 位和低 16 位：高 16 位作为一级有序桶索引，每个桶覆盖 $[0, 65535]$ 的范围，并根据桶内实际元素基数 $C$ 动态切换三种底层容器：
-- **`ArrayContainer`（$C \le 4096$）**：有序 `uint16_t` 数组。4096 这个阈值并非拍脑袋——$4096 \times 2\text{B} = 8\text{KB}$，恰好与完整覆盖 65536 个比特位的位图体积完全相等。
-- **`BitmapContainer`（$C > 4096$）**：定长 `uint64_t[1024]`（恒占 8KB），再稠密也不会继续膨胀。
+**Roaring Bitmap** 将 32 位无符号整数拆为高 16 位和低 16 位：高 16 位作为一级有序桶索引，每个桶覆盖 \([0, 65535]\) 的范围，并根据桶内实际元素基数 \(C\) 动态切换三种底层容器：
+- **`ArrayContainer`（\(C \le 4096\)）**：有序 `uint16_t` 数组。4096 这个阈值并非拍脑袋——\(4096 \times 2\text{B} = 8\text{KB}\)，恰好与完整覆盖 65536 个比特位的位图体积完全相等。
+- **`BitmapContainer`（\(C > 4096\)）**：定长 `uint64_t[1024]`（恒占 8KB），再稠密也不会继续膨胀。
 - **`RunContainer`（连续区间压缩）**：用 `{ uint16_t start, uint16_t len }` 记录连续 1 区间，适合自增主键或局部聚类列。
 
-做集合求交（`AND`）时，先在一级高 16 位索引上做双指针或跳跃（Galloping）对齐，不匹配的 65536 范围直接整块跳过；桶内再按容器类型走异构快速路径——`Bitmap & Bitmap` 直接跑 AVX2 按位与并用硬件 `popcnt` 实时统计新基数（低于 4096 则自动降级为 `ArrayContainer`），`Array & Bitmap` 则只需 $O(|Array|)$ 次查表，完全无需解压。
+做集合求交（`AND`）时，先在一级高 16 位索引上做双指针或跳跃（Galloping）对齐，不匹配的 65536 范围直接整块跳过；桶内再按容器类型走异构快速路径——`Bitmap & Bitmap` 直接跑 AVX2 按位与并用硬件 `popcnt` 实时统计新基数（低于 4096 则自动降级为 `ArrayContainer`），`Array & Bitmap` 则只需 \(O(|Array|)\) 次查表，完全无需解压。
 
-### 7.2 列存执行：Bitmap 转 Selection Vector 与 $O(1)$ Rank/Select
+### 7.2 列存执行：Bitmap 转 Selection Vector 与 O(1) Rank/Select
 
 在向量化算子之间传递过滤结果时，多条件组合用 **Validity Bitmap**（每行 1 bit）最爽快，直接一条按位与算完 64 行；但当过滤后仅剩千分之几的存活行时，继续遍历全 `0` 字得不偿失，需要将其提取为紧凑行号数组 **Selection Vector**。
 
@@ -307,7 +307,7 @@ for (size_t w = 0; w < num_words; ++w) {
 }
 ```
 
-如果数据列中 `NULL` 值极多（例如 95% 为空），还可以引入紧凑数据结构（Succinct Data Structure）的 **$O(1)$ `Rank1(i)` 查询**：在位图之上按每 2048 bits 一级 Superblock（存全局前缀 Popcount）和每 512 bits 一级 Basic Block（恰好一条 64B Cache Line，存相对局部 Popcount，即 Poppy 两级索引）仅付出约 3%~6% 的额外空间代价，即可在常数时间内算出前 $i$ 行有几个非空值，从而直接凭 `CompactValues[Rank1(row_id)]` 压缩掉所有 `NULL` 占位内存。
+如果数据列中 `NULL` 值极多（例如 95% 为空），还可以引入紧凑数据结构（Succinct Data Structure）的 **\(O(1)\) `Rank1(i)` 查询**：在位图之上按每 2048 bits 一级 Superblock（存全局前缀 Popcount）和每 512 bits 一级 Basic Block（恰好一条 64B Cache Line，存相对局部 Popcount，即 Poppy 两级索引）仅付出约 3%~6% 的额外空间代价，即可在常数时间内算出前 \(i\) 行有几个非空值，从而直接凭 `CompactValues[Rank1(row_id)]` 压缩掉所有 `NULL` 占位内存。
 
 ---
 
@@ -317,18 +317,18 @@ for (size_t w = 0; w < num_words; ++w) {
 
 ### 8.1 从标准 Bloom Filter 到 Blocked Bloom 与 Ribbon Filter
 
-标准 Bloom Filter 在 1% 假阳性率下需要 $m/n \approx 9.6\text{ bits/key}$ 与 $k=7$ 个哈希位置。工业界早已用 **Kirsch-Mitzenmacher 双哈希定理**（$g_i(x) = h_1 + i \cdot h_2 \pmod m$）把哈希计算降到了只算 1 次 128-bit 哈希，但真正的瓶颈依然存在：**这 7 个 bit 随机散布在几百 MB 位图中，每次查询触发 7 次独立的 DRAM 随机访存（7 次 L3 Cache Miss）**。
+标准 Bloom Filter 在 1% 假阳性率下需要 \(m/n \approx 9.6\text{ bits/key}\) 与 \(k=7\) 个哈希位置。工业界早已用 **Kirsch-Mitzenmacher 双哈希定理**（\(g_i(x) = h_1 + i \cdot h_2 \pmod m\)）把哈希计算降到了只算 1 次 128-bit 哈希，但真正的瓶颈依然存在：**这 7 个 bit 随机散布在几百 MB 位图中，每次查询触发 7 次独立的 DRAM 随机访存（7 次 L3 Cache Miss）**。
 
 - **Blocked Bloom Filter（Split-Block Bloom Filter）**：Parquet、DuckDB 与 Velox 的标配方案。把位图切分为 **32 字节**（256 bits，恰好一个 AVX2 寄存器）或 **64 字节**（一条 Cache Line）的小块。查询时先用高 32 位哈希确定落在哪一个 Block（**整次查询最多只读 1 次内存**），再用低 32 位哈希在 AVX2 寄存器内乘以 8 个奇数常数一次生成 8 路探测掩码，单条 `_mm256_testc_si256` 指令即可一周期判定是否命中，吞吐量暴涨 5~10 倍。
-- **Xor Filter 与 RocksDB Ribbon Filter**：Bloom Filter 距离信息论理论下界 $\log_2(1/p)$ 还有 44% 的空间冗余。当集合构建后只读不改（例如 SSTable 落盘或 Hash Join Build 完成）时，利用超图剥离（Xor Filter）或高斯消元求解稀疏线性方程组（Ribbon Filter），只需约 **7.0~7.7 bits/key** 就能达到同样的 1% 假阳性率，直接省下近三成内存，且每次查询固定只有 3 次访存。
+- **Xor Filter 与 RocksDB Ribbon Filter**：Bloom Filter 距离信息论理论下界 \(\log_2(1/p)\) 还有 44% 的空间冗余。当集合构建后只读不改（例如 SSTable 落盘或 Hash Join Build 完成）时，利用超图剥离（Xor Filter）或高斯消元求解稀疏线性方程组（Ribbon Filter），只需约 **7.0~7.7 bits/key** 就能达到同样的 1% 假阳性率，直接省下近三成内存，且每次查询固定只有 3 次访存。
 
 在向量化引擎的 **Hash Join Runtime Filter** 中，Build 端顺手生成的 Blocked Bloom Filter 会被下推给大表的 Scan 算子提前剪枝，但工程上必须配合两道**自适应熔断**：如果 Build 端表太大导致 Filter 体积撑爆 L3 Cache，直接放弃生成；如果 Scan 端运行几个 Morsel 后统计发现 Filter 拦截掉的行数不足 10%，立即熔断关闭该 Filter，避免为几乎全命中的表白交哈希计算税。
 
 ### 8.2 HyperLogLog（HLL）基数估算的核心直觉
 
-HyperLogLog 解决“极低内存估算亿级不同元素个数（NDV）”的问题。它的数学直觉非常优雅：均匀哈希后的二进制串里，观测到“连续 $k$ 个前导 `0`”的概率是 $2^{-(k+1)}$，因此最大前导零长度能反推数据规模。
+HyperLogLog 解决“极低内存估算亿级不同元素个数（NDV）”的问题。它的数学直觉非常优雅：均匀哈希后的二进制串里，观测到“连续 \(k\) 个前导 `0`”的概率是 \(2^{-(k+1)}\)，因此最大前导零长度能反推数据规模。
 
-为了防止单次撞大运出现极值把结果拉偏，HLL 用哈希高 $p$ 位（如 $p=14$）将数据随机分入 $m = 2^{14} = 16384$ 个桶中，每个桶仅需 **6 bits** 记录该桶见过的最大前导零位数（总内存恒为 **12KB**，标准误差 $\approx 1.04/\sqrt{m} \approx 0.81\%$）。汇总计算时，HLL **绝对不能用算术平均数**——因为 $2^{M[j]}$ 是重尾分布，个别偏大的桶会彻底拉高均值；采用**调和平均数** $E = \alpha_m m^2 (\sum 2^{-M[j]})^{-1}$ 取倒数后能天然压制异常大值的权重。而当真实基数很小、大量桶仍为 `0`（空桶数 $V$ 较高）时，则需无缝切换至基于泊松分布的 **Linear Counting** 公式 $m \ln(m/V)$ 来修正小基数偏差。
+为了防止单次撞大运出现极值把结果拉偏，HLL 用哈希高 \(p\) 位（如 \(p=14\)）将数据随机分入 \(m = 2^{14} = 16384\) 个桶中，每个桶仅需 **6 bits** 记录该桶见过的最大前导零位数（总内存恒为 **12KB**，标准误差 \(\approx 1.04/\sqrt{m} \approx 0.81\%\)）。汇总计算时，HLL **绝对不能用算术平均数**——因为 \(2^{M[j]}\) 是重尾分布，个别偏大的桶会彻底拉高均值；采用**调和平均数** \(E = \alpha_m m^2 (\sum 2^{-M[j]})^{-1}\) 取倒数后能天然压制异常大值的权重。而当真实基数很小、大量桶仍为 `0`（空桶数 \(V\) 较高）时，则需无缝切换至基于泊松分布的 **Linear Counting** 公式 \(m \ln(m/V)\) 来修正小基数偏差。
 
 ---
 
@@ -336,16 +336,16 @@ HyperLogLog 解决“极低内存估算亿级不同元素个数（NDV）”的�
 
 如果用 **RUM 猜想（Read / Update / Memory-Space Overhead 三者不可兼得）** 来统领存储引擎选型，B+ 树与 LSM 树恰好站在设计光谱的两端：
 
-- **B+ 树的隐性写放大**：B+ 树面向**读优化**，点查稳定 $O(\log_B N)$。但它的原地更新（In-place Update）在随机写下极其沉重：哪怕只修改一行 100 字节的记录，也要把整张 16KB 数据页刷盘；为了防断电写半页损坏（Torn Page），还得先写 Redo Log 再写 16KB Doublewrite Buffer，实际随机写放大往往超过 300 倍，且页分裂使平均空间填充率停留在 $\ln 2 \approx 69\%$。
+- **B+ 树的隐性写放大**：B+ 树面向**读优化**，点查稳定 \(O(\log_B N)\)。但它的原地更新（In-place Update）在随机写下极其沉重：哪怕只修改一行 100 字节的记录，也要把整张 16KB 数据页刷盘；为了防断电写半页损坏（Torn Page），还得先写 Redo Log 再写 16KB Doublewrite Buffer，实际随机写放大往往超过 300 倍，且页分裂使平均空间填充率停留在 \(\ln 2 \approx 69\%\)。
 - **LSM 树的 Compaction 权衡**：LSM 树通过 `WAL + MemTable (SkipList)` 把所有随机写变成内存写与顺序追加，将代价后移给后台 Compaction。主流策略在读写空间放大之间做取舍：
-  - **Leveled Compaction（RocksDB 默认）**：层内 SSTable 范围互不重叠，层间呈 $T=10$ 倍增长。点查每层至多看 1 个文件、空间放大极低（约 10%），但同一条数据在每层都要被反复重写归并，写放大较大（典型值 10~30 倍）。
+  - **Leveled Compaction（RocksDB 默认）**：层内 SSTable 范围互不重叠，层间呈 \(T=10\) 倍增长。点查每层至多看 1 个文件、空间放大极低（约 10%），但同一条数据在每层都要被反复重写归并，写放大较大（典型值 10~30 倍）。
   - **Size-Tiered / Universal Compaction**：同量级文件攒够就合并，每层只写 1 次，写放大极低（2~5 倍）；代价是同层文件范围大量重叠导致读放大飙升，且 Major Compaction 期间需要预留 **50%~100%** 的额外磁盘空间。
 
 ### 9.1 高并发 B+ 树的并发控制演进：从 Crabbing 到 OLC
 
 传统悲观锁蟹行（Latch Crabbing）在向下遍历时必须同时锁住父子节点，甚至连读操作都要在根节点上对 `RWLatch` 做原子引用计数修改（`fetch_add/sub`），在 64 核 CPU 上会把根节点的 Cache Line 彻底打瘫。现代内核的突破分为两条路：
 - **B-link Tree（PostgreSQL 采用）**：每个节点增加 `right_sibling` 指针与最大边界 `high_key`，把“节点分裂”与“向父节点插入分隔键”解耦。并发读线程顺着旧指针跌进刚被分裂的节点时，只要发现 `search_key > high_key`，直接顺着右兄弟指针横向平移即可，彻底无需同时锁住父子两层。
-- **Optimistic Lock Coupling（OLC，LeanStore / Umbra 标配）**：每个节点仅维护一个 64-bit `version_lock`。读线程遍历时**完全不执行任何原子写内存操作**——只读取父节点版本号 $v_p$，查到子节点指针并读子节点版本号 $v_c$ 后，回头校验父节点版本号是否依然等于 $v_p$（未变则安全放行，变了则乐观重试）。读路径零共享内存写入，让多核读扩展性呈完美线性。
+- **Optimistic Lock Coupling（OLC，LeanStore / Umbra 标配）**：每个节点仅维护一个 64-bit `version_lock`。读线程遍历时**完全不执行任何原子写内存操作**——只读取父节点版本号 \(v_p\)，查到子节点指针并读子节点版本号 \(v_c\) 后，回头校验父节点版本号是否依然等于 \(v_p\)（未变则安全放行，变了则乐观重试）。读路径零共享内存写入，让多核读扩展性呈完美线性。
 
 ### 9.2 大 Value 下的 KV 分离（WiscKey / Integrated BlobDB）
 
@@ -359,9 +359,9 @@ HyperLogLog 解决“极低内存估算亿级不同元素个数（NDV）”的�
 
 ### 10.1 为什么工业界放弃纯 KMP，转向 SIMD Rare-Pair Filtering？
 
-KMP 虽然拥有严格的 $O(N + M)$ 理论上界，但工程上必须**逐字节**检查主串，且内层失配回跳 `while (j > 0 && text[i] != pat[j]) j = next[j - 1];` 存在强数据依赖与频繁的条件跳转，彻底锁死了超标量 CPU 的指令级并行。
+KMP 虽然拥有严格的 \(O(N + M)\) 理论上界，但工程上必须**逐字节**检查主串，且内层失配回跳 `while (j > 0 && text[i] != pat[j]) j = next[j - 1];` 存在强数据依赖与频繁的条件跳转，彻底锁死了超标量 CPU 的指令级并行。
 
-现代向量化引擎的标准范式是 **SIMD 稀有字符对预过滤**（如 `memchr::memmem` 与 Volnitsky 思想）：从模式串中挑选首尾字符（或英文语料中出现频率最低的两个字符及其相对间距 $\Delta$），将其广播填满两个 256-bit AVX2 寄存器。扫描主串时，每次步进 32 字节并行比较位置 `i` 和 `i + delta` 是否同时命中这两个字符：
+现代向量化引擎的标准范式是 **SIMD 稀有字符对预过滤**（如 `memchr::memmem` 与 Volnitsky 思想）：从模式串中挑选首尾字符（或英文语料中出现频率最低的两个字符及其相对间距 \(\Delta\)），将其广播填满两个 256-bit AVX2 寄存器。扫描主串时，每次步进 32 字节并行比较位置 `i` 和 `i + delta` 是否同时命中这两个字符：
 
 ```cpp
 __m256i eq1 = _mm256_cmpeq_epi8(_mm256_loadu_si256((const __m256i*)(text + i)), v_first);
@@ -373,10 +373,23 @@ uint32_t mask = _mm256_movemask_epi8(_mm256_and_si256(eq1, eq2));
 
 ### 10.2 Z-Algorithm 的对称性与 AC 自动机工程重构
 
-- **Z-Algorithm vs KMP**：KMP 的 $\pi[i]$ 定义为“以 $i$ **结尾**的最长匹配真前缀”；而 Z-Algorithm 的 $Z[i]$ 定义为“以 $i$ **开头**的后缀与原串的最长公共前缀（LCP）”。维护当前向右延伸最远的匹配窗口 $[L, R]$（Z-Box），当 $i \le R$ 时直接复用镜像 $Z[i - L]$ 跳过已知相等的字符，仅在超出 $R$ 时向右扩展，求字符串周期与所有后缀前缀关系时比 KMP 更直观。
+- **Z-Algorithm vs KMP**：KMP 的 \(\pi[i]\) 定义为“以 \(i\) **结尾**的最长匹配真前缀”；而 Z-Algorithm 的 \(Z[i]\) 定义为“以 \(i\) **开头**的后缀与原串的最长公共前缀（LCP）”。维护当前向右延伸最远的匹配窗口 \([L, R]\)（Z-Box），当 \(i \le R\) 时直接复用镜像 \(Z[i - L]\) 跳过已知相等的字符，仅在超出 \(R\) 时向右扩展，求字符串周期与所有后缀前缀关系时比 KMP 更直观。
 - **Aho-Corasick（AC 自动机）的扁平化重构**：多模式匹配（如 `LIKE ANY` 关键词集合或敏感词过滤）如果按教科书写成 `struct Node { Node* next[256]; Node* fail; }`，单节点光指针就超过 2KB，直接撑爆缓存，且匹配时沿着 `fail` 链反复 `while` 回跳会产生极不稳定的 Pointer Chasing 延迟。工程化重构有两步：
   1. **补全为 DFA 状态转移表（Trie Graph）**：在 BFS 构建 `fail` 指针时，若当前节点缺失字符 `c` 的出边，直接将 `trie[u].next[c] = trie[trie[u].fail].next[c]` 固化进转移表。匹配主串的内层循环立刻退化为**零分支、零回跳的一行查表**：`state = dfa[state].next[byte]`。
   2. **字符集等价类压缩 + Double-Array Trie（双数组 DAT）**：先用 256 字节查找表把所有未在模式串中出现的无关字符全部折叠为同一个 `class 0`，将状态表列宽压缩数倍；再用紧凑的 `base[]` 与 `check[]` 两个一维 `int32_t` 数组替代二维稀疏矩阵，将整个自动机稳稳装进 L2/L3 Cache。
+
+---
+
+## 十一、结语：把十类底层结构串回一条查询的生命线
+
+把这十个章节摊开，它们并不是孤立的算法词条，而是**同一条现代分析查询从进门到落盘逐跳经过的硬件协同链路**：
+
+1. 查询刚落到内存分配层，就由 **Per-CPU 分配器（TCMalloc `rseq` / jemalloc）与 Arena 线性池**兜住碎小对象的锁竞争与释放开销，列块本身则靠 **COW 侵入式引用计数**免去跨算子防御性拷贝（详参[《COW Column、多列 RF 与 Exact Count Distinct》]({{< relref "2026-11-22-cow-column-multicolumn-rf-and-exact-count-distinct.md" >}})）；
+2. 扫描存储页时，**无分支二分 / Eytzinger 索引**快速切出 ZoneMap 边界，**B+ 树 OLC 或 LSM + BlobDB** 扛住多核并发读与写放大权衡；
+3. 过滤与连接阶段，**Blocked Bloom Filter** 用单条 AVX2 指令挡掉 90% 无关行，**SIMD 稀有字符对 / 扁平化 DFA** 高速筛过字符串，存活行压缩进 **Roaring Bitmap 与 `tzcnt` Selection Vector**，再交给为 L1/L2/L3 缓存分层特化的 **Hash Table**（专项源码拆解见[《OLAP 查询引擎中的 Hash Table 深度调优》]({{< relref "2026-11-19-olap-hash-table-design-and-tuning.md" >}})）；
+4. 遇到跨批排序或超内存 Spill，**败者树 K 路归并与 `Run Max-Key` 异步预读**吃满 NVMe 队列深度；而引擎运行期需要高频增删且保持指针稳定的内部对象池，则指向新一代分段连续结构（如[《C++26 `std::hive` 实现原理》]({{< relref "2025-07-17-std-hive-internals.md" >}})）。
+
+归根结底，教科书里用大 O 符号压扁了所有常数因子，而 C++ 系统内核的真正胜负手全在常数因子里：**一条 64 字节 Cache Line 里塞了几次有效探测、一次分支预测失误浪费了多少周期、一次跨核原子写掀起了多大的缓存一致性风暴。** 脑子里时刻挂着这把物理标尺，看到任何新数据结构，你都能在三分钟内看清它在真实硅片上的上限与死穴。
 
 ---
 

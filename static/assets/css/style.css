@@ -179,7 +179,7 @@ ul ul,ul ol,ol ol,ol ul {
 }
 ul {
     list-style:disc;
-    fdding: .5em 0;
+    padding: .5em 0;
     font-size: 16px;
     line-height: 1.85;
     color: #333;

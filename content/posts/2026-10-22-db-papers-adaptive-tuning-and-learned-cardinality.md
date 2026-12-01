@@ -8,6 +8,7 @@ math: true
 categories: ["数据库"]
 tags: ["论文精读", "自适应查询处理", "基数估计", "自动调优"]
 series: ["数据库经典论文精读"]
+description: "拆解多表连接中单列直方图误差放大万倍的根因，沿执行反馈（DB2 LEO/ASC）、自动调优（Oracle）、运行期自适应（AQP）到深度自回归模型（Naru/NeuroCard）梳理基数估计的演进与成本边界。"
 ---
 
 > 本系列第 5/10 篇 · [数据库经典论文精读总索引]({{< relref "2026-10-22-database-papers-source-reading.md" >}}) · [上一篇：数据摘要与概率计数]({{< relref "2026-10-22-db-papers-histograms-synopses-and-sketches.md" >}}) · [下一篇：查询执行范式演进]({{< relref "2026-10-22-db-papers-query-execution-vectorization-and-jit.md" >}})
@@ -300,7 +301,7 @@ $$\text{Q-error}(\widehat{\text{card}}, \text{card}) = \max\!\left(\frac{\wideha
 
 ### 7. NeuroCard：全外连接均匀采样、扇出除权与全库单模型基数估计 {#paper-51}
 
-Naru 攻克了单表多列相关，但一进入真实星型或雪花型多表 Schema，最难啃的骨头才真正浮出水面：**能不能给每张表各训一个 Naru，在连接时拼起来？** 答案是不能——那恰恰又退回了跨表独立假设（实测在 `JOB-light` 上 `p95` 误差照样飙到 \(\sim 9 \times 10^4\)）。可如果要直接对整张数据库的多表全连接结果表 \(J = T_1 \ T_2 \ \cdots \ T_m\)（采用全外连接 Full Outer Join 语义，确保任何未匹配上的基表孤儿行也不丢失）训一个大自回归模型，立刻就会撞上三堵高墙：
+Naru 攻克了单表多列相关，但一进入真实星型或雪花型多表 Schema，最难啃的骨头才真正浮出水面：**能不能给每张表各训一个 Naru，在连接时拼起来？** 答案是不能——那恰恰又退回了跨表独立假设（实测在 `JOB-light` 上 `p95` 误差照样飙到 \(\sim 9 \times 10^4\)）。可如果要直接对整张数据库的多表全连接结果表 \(J = T_1 \bowtie_{\text{full}} T_2 \bowtie_{\text{full}} \cdots \bowtie_{\text{full}} T_m\)（采用全外连接 Full Outer Join 语义，确保任何未匹配上的基表孤儿行也不丢失）训一个大自回归模型，立刻就会撞上三堵高墙：
 1. 在 `IMDb`（`JOB-M` 16 张表）上，全外连接表 \(|J|\) 的行数高达 **\(2 \times 10^{12} \sim 10^{13}\) 行**，物理物化完全不可能；
 2. 绝大多数业务查询只连接其中两三张表组成的子图 \(Q \subset J\)，同一条基表记录在全外连接 \(J\) 中已经被未参与查询的邻居表重复复制了成百上千次；
 3. 主外键 ID 列动辄几百万个离散值，直接塞进 Softmax 分类层会让模型体积炸到几 GB。

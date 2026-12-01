@@ -10,24 +10,19 @@ tags:
   - 内置函数
   - 向量化执行
   - 源码分析
-description: "结合 StarRocks 源码，系统分析标量函数、聚合函数、窗口函数和表函数从 FE 解析、函数注册到 BE 向量化执行的完整实现链路。"
+description: "结合 StarRocks 源码，从向量化 Column 契约、分布式聚合状态机、窗口可移除状态到表函数 offsets 协议，系统拆解四类内置函数从 FE 重载决议到 BE 执行的完整链路。"
 draft: false
+toc: true
 ---
 
-## 摘要
+在单机脚本里写一个 `avg(x)` 或 `abs(x)` 只需要三行代码；可把它们放进分布式向量化分析引擎 StarRocks 里，哪怕最简单的函数也会立刻撞上四道工程约束：
 
-内置函数看起来只是 SQL 表达式中的一个局部能力，实际上却横跨了数据库的类型系统、语义分析、执行计划、向量化数据模型、分布式聚合和 Pipeline 执行框架。一个函数能否正确工作，不只取决于“计算公式是否正确”，还取决于以下契约是否一致：
+- **两套进程、两门语言**：SQL 解析与重载匹配在 Java 写的 FE 完成，真正算数据在 C++ 写的 BE 完成，两者必须靠稳定的函数 ID、类型描述符与中间状态协议严丝合缝对齐；
+- **输入不是单个标量，而是异构列块**：同一批 4,096 行输入里，左参可能是带空值位图的 `NullableColumn`，右参可能是一个物理长度只有 1、逻辑长度却是 4,096 的 `ConstColumn`，拿下标直接强读数组当场越界；
+- **并行拆开算完还要能合回去**：节点 1 算出 `[10, 20]` 的均值 `15`，节点 2 算出 `[30]` 的均值 `30`，如果直接把两个均值再平均得到 `22.5`，结果就静默错了——聚合函数在分布式环境里根本不是“算一个数”，而是**跨节点可序列化、可合并的状态机**；
+- **行数不再永远是一对一**：窗口函数在分区与滑动 Frame 上保留行数，而 `unnest` 等表函数会把一行炸成零行、一行甚至几千行，必须与 Pipeline 的 Chunk 背压配合对齐外部列。
 
-- FE 能否根据函数名和参数类型找到唯一、合法的函数签名；
-- FE 与 BE 是否对函数 ID、参数类型、返回类型和中间状态达成一致；
-- 实现能否正确处理普通列、常量列、Nullable 列、空批次和复杂类型；
-- 有状态函数能否在并行执行、分布式 Shuffle 和多阶段聚合中正确合并；
-- 函数申请的资源能否在 Fragment 和执行线程两个作用域内安全初始化与释放；
-- 实现是否保持 SQL 所要求的行数关系、NULL 语义和错误行为。
-
-本文以本地 StarRocks 源码提交 [0fd27fd409f3a1ad8a4634d30baf8f22f48254f1](https://github.com/StarRocks/starrocks/tree/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1) 为分析基线，从四类函数的共同基础出发，逐步还原它们从 FE 到 BE 的完整调用链，并给出新增函数时需要关注的工程要点。
-
-> 本文讨论的是实现模型，而不是某个版本的函数清单。函数数量、UDF 能力和源码目录可能继续演进，因此阅读其他版本源码时应以对应分支为准。
+顺着这四道约束看 StarRocks 源码，标量、聚合、窗口和表函数看似分散在不同目录，底层却共享一套极其工整的三层契约。
 
 ## 一、先建立统一认识：函数的四种执行模型
 
@@ -40,45 +35,19 @@ draft: false
 | 窗口函数（Window Function） | `row_number`、`rank`、`lead` | 通常保持输入行数，每行产生一个结果 | 是 | Analytic/Window 算子 |
 | 表函数（Table Function） | `unnest`、`json_each`、`generate_series` | 一行输入可展开为零行、一行或多行 | 可选 | Table Function 算子 |
 
-原演讲稿曾提出一个问题：为什么窗口函数经常没有被单独放进“输入到输出”的三分法中？
+很多人初看源码时会困惑：为什么 `WindowFunction` 在 C++ 继承体系里紧挨着聚合函数，而不是完全独立一套接口？其实这里混杂了两个正交维度：
+1. 从 **SQL 语义** 看，窗口函数绝不减少结果集行数，而是在 Partition、Peer Group 和 Frame 边界上为每一行求值；
+2. 从 **执行实现** 看，窗口函数与聚合函数同样需要创建、更新、重置和取出状态，因此 StarRocks 让窗口函数复用 `AggregateFunction` 的状态基类，再把分区切分与 Frame 推进交给 Analytic 算子负责。
 
-原因在于，这里混合了两个分类维度：
-
-1. 从 **SQL 语义** 看，窗口函数当然是一类独立函数。它不会像普通聚合那样减少结果集行数，而是在分区、排序和窗口范围上为每一行计算结果。
-2. 从 **执行实现** 看，窗口函数和聚合函数都需要维护状态，因此 StarRocks 复用了 `AggregateFunction` 的部分状态接口，再由 Analytic 算子负责 Partition、Peer Group 和 Frame 的推进。
-
-所以更准确的结论是：**窗口函数在语义上独立，在底层状态抽象上与聚合函数共享基础设施。**
-
-UDF 则是另一条分类轴。Scalar、Aggregate、Window 和 Table 描述的是函数的执行语义；Built-in 与 UDF 描述的是函数由系统静态内置，还是由用户动态扩展。二者不能混为一谈。
+至于 UDF，它则是另一条分类轴：Scalar/Aggregate/Window/Table 决定**执行语义**，Built-in 与 UDF 决定**扩展与交付方式**（静态编进 BE 还是动态加载）。
 
 ## 二、贯穿所有函数的三层契约
 
-无论函数属于哪一种执行模型，它都必须跨越 FE、Thrift 和 BE 三层。可以把总体链路概括为：
+无论函数属于哪一种执行模型，一次调用都必须穿过 **FE 语义分析 → Thrift 计划下发 → BE 向量化执行** 三层。
 
-~~~text
-SQL 文本
-   |
-   v
-FE Parser -> FunctionCallExpr -> ExpressionAnalyzer
-   |                              |
-   |                              +-- 参数类型推导、隐式转换、重载选择
-   |                              +-- 从 FunctionSet 查找函数签名
-   v
-TExpr / TFunction / TTypeDesc
-   |
-   v
-BE 表达式或算子
-   |
-   +-- Scalar  -> VectorizedFunctionCallExpr -> ScalarFunction
-   +-- Aggregate -> AggregateFunction + Aggregate Operator
-   +-- Window  -> AggregateFunction/WindowFunction + Analytic Operator
-   +-- Table   -> TableFunction + TableFunctionOperator
-   |
-   v
-Column / Chunk
-~~~
+![StarRocks 四类内置函数的三层契约与向量化执行链路](/images/diagrams/exec-starrocks-builtin-func-lifecycle.svg)
 
-这条链路中存在三个必须同时成立的契约。
+这条链路里藏着三条一旦错位就会在运行期炸裂的硬契约。
 
 ### 2.1 类型契约：同一个 SQL 类型在三层中的表示
 
@@ -119,19 +88,9 @@ StatusOr<ColumnPtr> function(FunctionContext* context, const Columns& columns);
 
 相关实现可以从 [be/src/column/column.h](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/be/src/column/column.h) 和 [be/src/column/chunk.h](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/be/src/column/chunk.h) 开始阅读。
 
-`ConstColumn` 与 `NullableColumn` 尤其容易被低估：
+`ConstColumn` 与 `NullableColumn` 是新手写 BE 标量函数时踩坑最多的地方。假设一个 4,096 行的批次执行 `round(price, 2)`：`price` 是带 10% 空值的 `NullableColumn<DoubleColumn>`（底层数据数组与 null 位图各占 4,096 个槽位），而常量 `2` 在引擎里被封装成 `ConstColumn`——它的 `logical size` 是 4,096，但底层 `data column` **只存了 1 个元素 `[2]`**！如果函数实现里偷懒写 `col1_data[i]`，走到 `i = 1` 就会直接越界；而如果为 3 个参数各自穷举 `普通 / Const / Nullable / Const+Nullable` 的组合，一个三元函数就会爆出 4³ = 64 套分支模板。
 
-~~~text
-ConstColumn
-  logical size = N
-  data column   = [value]
-
-NullableColumn
-  data column = [v0, v1, v2, ...]
-  null bitmap = [ 0,  1,  0, ...]
-~~~
-
-函数不能直接把所有输入都强制转换成普通数据列。更稳妥的实现方式是使用 `ColumnViewer`、`ColumnBuilder`、`ColumnHelper` 或项目中已有的函数模板，将常量展开、NULL 检查和结果构造交给统一辅助设施。对于复杂类型，还要继续处理子列自身的 Nullable 和 offsets。
+为了既不越界又不写死组合爆炸，StarRocks 抽象出了 `ColumnViewer`（统一按行透明解包 `Const` 与 `Nullable`，内部仅做一次位掩码判断）和 `ColumnBuilder`（统一追加结果并维护 null 位图），高频数值算子则直接借助统一的函数模板把常量展开与位图按位或（Bitwise OR）提到循环外执行。对于复杂类型，还需同步维护子列自身的 `Nullable` 与 `offsets`。
 
 因此，一个标量函数至少应验证以下输入组合：
 
@@ -318,15 +277,15 @@ SQL pi()
 
 ### 4.2 Intermediate Type 是分布式执行协议
 
-聚合函数通常涉及三类类型：
+聚合函数在物理执行中必须区分三类类型：`Input Type → Intermediate Type → Result Type`。
 
-~~~text
-Input Type -> Intermediate Type -> Result Type
-~~~
+拿 `SELECT avg(price) FROM orders` 走一遍两阶段分布式执行，立刻就能明白为什么中间类型绝不能偷懒复用返回类型：
+- **节点 1** 扫到两行 `[10, 20]`：在本地状态结构体 `{sum, count}` 上连续 `update`，得到 `{sum=30, count=2}`；
+- **节点 2** 扫到一行 `[30]`：本地状态得到 `{sum=30, count=1}`；
+- **跨网 Shuffle**：如果直接把两台机器算出来的 `DOUBLE` 均值 `15.0` 和 `30.0` 发给汇总节点再求平均，结果会变成错误的 `22.5`！因此 `serialize_to_column` 必须把 `{sum, count}` 编码进二进制 `Intermediate Type` 列发过网络；
+- **汇总节点**：`merge` 把两份二进制中间态还原并分别相加，得到 `{sum=60, count=3}`，最后在 `finalize_to_column` 执行一次 `60 / 3 = 20.0` 产出最终 `DOUBLE` 结果。
 
-例如，`avg` 的状态至少要同时保存 sum 和 count，Intermediate Type 就不能简单等同于最终返回的 DOUBLE。对于 HLL、Bitmap、Percentile 等函数，中间状态还可能是专用对象或二进制编码。
-
-Intermediate Type 的重要性在于：它会跨越本地聚合、Exchange、网络传输和最终合并阶段。FE 声明的中间类型、BE 实际序列化的 Column 和 `merge` 期待读取的布局必须完全一致。这里发生的不一致，比普通标量函数的返回类型错误更危险，因为它可能只在特定执行计划或数据规模下出现。
+对于 `HLL`、`Bitmap`、`Percentile` 等复杂聚合，中间态同样是专用结构体或二进制编码。FE 声明的中间类型、BE 实际序列化的 Column 和 `merge` 期待读取的字节布局必须逐比特一致——这里的错位往往在单节点测试里风平浪静，直到生产多节点走两阶段 Shuffle 计划才突然崩溃或吐出脏数。
 
 ### 4.3 注册方式：FE 签名与 BE Resolver
 
@@ -577,9 +536,9 @@ finalize(merge(
 - Const、Nullable 和复杂参数列是否正确；
 - 外部列复制后是否仍与结果列逐行对齐。
 
-### 8.6 编译、测试与提交
+### 8.6 编译与验证闭环
 
-在 StarRocks 仓库根目录可以按改动范围执行：
+在 StarRocks 仓库根目录按改动范围编译并跑通目标单测与 SQL 回归（验证 FE 解析、Thrift 下发与 BE 执行全链路）：
 
 ~~~bash
 ./build.sh --be
@@ -587,61 +546,20 @@ finalize(merge(
 ./run-be-ut.sh --gtest_filter 'VectorizedFunctionCallExprTest.*'
 ~~~
 
-测试名称应替换为新增函数对应的测试套件。函数改动还应尽量补充 SQL 层回归测试，以覆盖 FE 解析、计划下发和 BE 执行的完整链路。
+## 九、源码追踪入口与架构权衡总结
 
-提交开源项目 PR 时，建议保持以下顺序：
+阅读内置函数源码最有效的方式，不是按目录逐个打开，而是挑一个具体函数（比如 `abs`、`avg`、`unnest`）纵向穿到底：
 
-1. 先搜索现有 Issue、函数和进行中的 PR，避免重复实现；
-2. 对新语义先创建 Issue 或设计讨论，明确与其他数据库的兼容边界；
-3. Fork 仓库并在独立分支实现；
-4. 在本地完成格式检查、目标编译和相关测试；
-5. PR 描述中给出语义、实现路径、测试矩阵和兼容性说明；
-6. 根据 CI 与 Review 意见补充测试，而不仅是修到“能够编译”。
-
-StarRocks 社区早期曾通过年度“函数认领任务”集中推进能力建设。对于长期维护的技术文档，更稳妥的参与入口是当前 GitHub Issues、贡献指南和社区讨论，避免依赖已经结束的年度任务。
-
-## 九、阅读源码时最值得追踪的入口
-
-| 主题 | 源码入口 |
+| 主题 | 源码入口（基于基线 `0fd27fd`） |
 | --- | --- |
-| FE 函数表达式 | [FunctionCallExpr.java](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/fe/fe-core/src/main/java/com/starrocks/sql/ast/expression/FunctionCallExpr.java) |
-| FE 表达式分析 | [ExpressionAnalyzer.java](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/fe/fe-core/src/main/java/com/starrocks/sql/analyzer/ExpressionAnalyzer.java) |
-| FE 内置函数集合 | [FunctionSet.java](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/fe/fe-core/src/main/java/com/starrocks/catalog/FunctionSet.java) |
-| 标量函数元数据 | [functions.py](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/gensrc/script/functions.py) |
-| 注册代码生成器 | [gen_functions.py](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/gensrc/script/gen_functions.py) |
-| BE 标量表达式 | [function_call_expr.cpp](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/be/src/exprs/function_call_expr.cpp) |
-| 函数上下文 | [function_context.h](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/be/src/exprs/function_context.h) |
-| 向量化 Column | [be/src/column](https://github.com/StarRocks/starrocks/tree/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/be/src/column) |
-| 聚合函数抽象 | [aggregate.h](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/be/src/exprs/agg/aggregate.h) |
-| 聚合函数注册 | [be/src/exprs/agg/factory](https://github.com/StarRocks/starrocks/tree/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/be/src/exprs/agg/factory) |
-| 窗口函数实现 | [window.h](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/be/src/exprs/agg/window.h) |
-| 表函数抽象 | [table_function.h](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/be/src/exprs/table_function/table_function.h) |
-| 表函数 Pipeline 算子 | [table_function_operator.cpp](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/be/src/exec/pipeline/table_function_operator.cpp) |
+| FE 函数表达式与分析 | [FunctionCallExpr.java](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/fe/fe-core/src/main/java/com/starrocks/sql/ast/expression/FunctionCallExpr.java) · [ExpressionAnalyzer.java](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/fe/fe-core/src/main/java/com/starrocks/sql/analyzer/ExpressionAnalyzer.java) |
+| FE 函数集合与代码生成 | [FunctionSet.java](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/fe/fe-core/src/main/java/com/starrocks/catalog/FunctionSet.java) · [functions.py](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/gensrc/script/functions.py) · [gen_functions.py](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/gensrc/script/gen_functions.py) |
+| BE 标量表达式与上下文 | [function_call_expr.cpp](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/be/src/exprs/function_call_expr.cpp) · [function_context.h](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/be/src/exprs/function_context.h) · [be/src/column](https://github.com/StarRocks/starrocks/tree/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/be/src/column) |
+| 聚合与窗口状态机 | [aggregate.h](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/be/src/exprs/agg/aggregate.h) · [be/src/exprs/agg/factory](https://github.com/StarRocks/starrocks/tree/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/be/src/exprs/agg/factory) · [window.h](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/be/src/exprs/agg/window.h) |
+| 表函数与 Pipeline 算子 | [table_function.h](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/be/src/exprs/table_function/table_function.h) · [table_function_operator.cpp](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/be/src/exec/pipeline/table_function_operator.cpp) |
 
-推荐的阅读顺序不是按目录从头浏览，而是选择一个具体函数做纵向追踪：
+退后一步看，StarRocks 这套内置函数体系背后体现的是一组非常务实的向量化工程取舍：
+- **单一元数据代码生成（`functions.py`）换跨语言一致性**：用 Python 脚本同时吐出 Java 签名与 C++ 注册表，消灭了双边手写漂移；代价是每多一种重载、多一层 `Const/Nullable` 特化，都会推高 BE 静态编译时间与二进制体积——这也是现代向量化引擎在高频复合表达式上引入局部 **LLVM Expression JIT** 的直接动因（可对照[《LingoDB 查询编译与 StarRocks 执行边界》]({{< relref "2026-11-06-lingodb-query-compilation-agg-join-study-plan.md" >}})与[《StarRocks 实现原理与源码深度分析》]({{< relref "2026-08-09-starrocks-architecture-and-internals.md" >}})）。
+- **状态机接口与算子调度彻底解耦**：聚合函数只定义 `update/serialize/merge/finalize`，窗口函数只补增量移除与 Frame 取值，表函数只吐出结果列加 `offsets`——真正的并行度、Shuffle、背压与内存水位控制统统留给 Pipeline 算子层，从而让几百个函数能够无痛复用整套 MPP 执行基础设施。
 
-~~~text
-SQL 文档
-  -> FE 函数签名
-  -> FE Analyzer 的类型决议
-  -> Thrift 中的 TFunction
-  -> BE Resolver 或函数 ID
-  -> C++ 实现
-  -> Column 辅助设施
-  -> 单元测试与 SQL 回归测试
-~~~
-
-这条路径能够把“函数公式”还原为完整的数据库执行能力。
-
-## 十、总结
-
-StarRocks 内置函数的实现可以归纳为四种不同的核心模型：
-
-- 标量函数是 **基于 Column 的批量表达式计算**；
-- 聚合函数是 **可以序列化、合并和终结的分布式状态机**；
-- 窗口函数是 **由 Partition、Peer Group 和 Frame 驱动的逐行状态计算**；
-- 表函数是 **通过 offsets 维护输入行与展开结果映射的行数扩展算子**。
-
-四者共享 FE 类型分析、Thrift 计划描述和 BE 向量化数据结构，但它们在行数关系、状态生命周期、注册方式和执行算子上有本质差异。
-
-真正高质量的函数实现，需要同时满足语义正确、类型一致、NULL 与常量列安全、状态可管理、分布式结果可合并、内存可控以及测试可验证。理解这些约束后，新增内置函数就不再是“找一个 C++ 文件补一段逻辑”，而是在 StarRocks 的分析与执行体系中加入一份完整、可长期兼容的 SQL 能力。
+> **源码基线说明**：本文分析与源码链接固定于 StarRocks 提交 [`0fd27fd`](https://github.com/StarRocks/starrocks/tree/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1)（注：后续版本中部分 `be/src/exec/pipeline/` 目录已重组拆分至 `be/src/exec/runtime/` 等模块，但三层契约与四类函数抽象模型保持一致）。

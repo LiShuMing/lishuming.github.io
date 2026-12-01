@@ -116,6 +116,7 @@ SELECT
   AI_EXTRACT(
     clean_text,
     schema => 'STRUCT<summary STRING, risk_level STRING, entities ARRAY<STRING>>',
+    -- 示例：在人工标注验证集上对字段抽取 F1 的期望下限（过滤级联另按参考模型校准）
     quality_target => 0.95
   ) AS structured_meta
 FROM curated
@@ -124,7 +125,7 @@ WHERE AI_FILTER(clean_text, 'contains actionable compliance or contract obligati
 
 ---
 
-## 三、合同清洗管线里，哪些步骤可以换序？ {#三第二块拼图成本相差五个数量级优化器如何自动排兵布阵}
+## 三、第二块拼图：合同清洗管线里，哪些步骤可以换序？ {#三第二块拼图成本相差五个数量级优化器如何自动排兵布阵}
 
 同一份合同先查文件大小，再查更新时间，调换这两步仍会留下相同的文件。脱敏和去重就不同了。假设两份合同只有签字人的姓名不同，脱敏把两个姓名都换成同一个占位符。按全文精确去重，先脱敏会把两份合同合成一份，先去重则会留下两份。业务要求在脱敏文本上判重，这个先后关系就已经写进了查询语义。优化器可以在其余合法的顺序里比较成本。
 
@@ -145,7 +146,7 @@ C_A + S_A C_B \le C_B + S_B C_A
 C_A(1-S_B) \le C_B(1-S_A).
 \]
 
-两者都能淘汰一部分输入时，可以按 \(C_i/(1-S_i)\) 从小到大排。这个量是平均淘汰一行要付的检查成本。若一项检查让所有行通过，它排在前面就省不掉后续工作。比较这两个相邻过滤器，只需知道它们在**共同输入**上的通过率。前面若再加一道租户过滤，所选租户可能恰好全是近期合同，这时就得在该租户的数据上重估日期检查的通过率。[Hellerstein 与 Stonebraker，Predicate Migration](https://15721.courses.cs.cmu.edu/spring2019/papers/23-optimizer2/hellerstein-sigmod1993.pdf)
+两者都能淘汰一部分输入时，可以按单位淘汰成本 \(C_i/(1-S_i)\) 从小到大排：套进上面的算例，A 的排序值是 \(1/(1-0.99)=100\)，B 的排序值是 \(5/(1-0.10)\approx 5.56\)，B 远小于 A，因此 B 排在前面更省。若一项检查让所有行通过，它排在前面就省不掉后续工作。比较这两个相邻过滤器，只需知道它们在**共同输入**上的通过率；若推广到 3 个及以上过滤器做一次性全局排序，则当各过滤器单行成本固定且彼此统计独立（使每个前缀上的通过率保持稳定）时，按 \(C_i/(1-S_i)\) 升序可保证最优——谓词相关时，局部贪心交换未必得到全局最优。前面若再加一道租户过滤，所选租户可能恰好全是近期合同，这时就得在该租户的数据上重估日期检查的通过率。[Hellerstein 与 Stonebraker，SIGMOD 1993](https://doi.org/10.1145/170035.170078)（[Predicate Migration 讲义 PDF](https://15721.courses.cs.cmu.edu/spring2019/papers/23-optimizer2/hellerstein-sigmod1993.pdf)）
 
 到了模型调用这一步，文档长短、批大小和前缀缓存都会改变单行成本，换模型还可能漏掉条款。Palimpzest 的房源查询里，地址和价格可以从文字里读到。先检查这两项，只有通过的房源才需要调用视觉模型判断房间的采光。作者在样本上收集计划统计量，用运行时间、费用和标注结果上的 F1 比较候选方案。迁移到合同管线，可以用同一批已标注合同估计通过率、记录推理账单，再检查每种方案漏掉了哪些条款。[Palimpzest，CIDR 2025，图 3](https://www.vldb.org/cidrdb/papers/2025/p12-liu.pdf)
 
@@ -168,6 +169,8 @@ C_A(1-S_B) \le C_B(1-S_A).
 ## 四、第三块拼图：计划画干净了，怎么喂饱 GPU 又不爆内存？
 
 优化器选出了一个满足质量目标的候选计划，但真把这套计划拉到几百张 GPU 和 PB 级非结构化文件上跑起来，物理执行层立刻会暴露出新的矛盾：**异步对象存储下载、CPU 密集型文档解码、稠密 GPU 矩阵乘法、以及有状态的 LLM 连续批推理，是四种资源画像截然冲突的负载**。把它们混在同一个线程模型里，轻则 GPU 饥饿空转，重则内存雪崩。
+
+![SQL × LLM 融合内核：语义优化、四池隔离与 KV 前缀协同架构](/images/diagrams/ai-sql-llm-fusion-four-pools.svg)
 
 ### 4.1 单一 Arrow 零拷贝数据面 + 四类隔离执行池
 
@@ -222,14 +225,16 @@ C_A(1-S_B) \le C_B(1-S_A).
 
 1. **只沉淀正交原语，绝不把业务工序写死进内核**：业务需求会不停演变，内核只守住 `BlobRef` 扫描、四类正交代数算子、多目标语义 CBO、四池异步执行器和统一开放表格式这几个稳定扩展点。
 2. **用字节背压与簇容量上限锁死两条 OOM 红线**：多模态链路最容易爆内存的永远是两处——文档/视频解码 20× 内存膨胀与 `SimilarityJoin` 局部 \(O(m^2)\) 展开。前者靠全链路按字节计费的有界背压治理，后者靠 `SemanticPartition` 均衡切分加 GPU 分块 GEMM 兜底。
-3. **靠“代理级联 + 前缀重排 + Key 级 Checkpoint”守住 GPU 账单**：三项叠加，通常能把千万级文档的 LLM 批处理费用压低一个数量级，同时让团队敢于大规模使用廉价 Spot GPU。
+3. **靠“代理级联 + 前缀重排 + Key 级 Checkpoint”守住 GPU 账单**：三项叠加，视具体工作负载的代理过滤比与 KV-Cache 前缀命中率而定，往往能大幅压低千万级文档的 LLM 批处理推理成本，同时让团队敢于大规模使用廉价 Spot GPU。
 4. **语义阈值靠评测集闭环，不靠拍脑袋**：无论是去重相似度阈值、聚类簇数还是代理级联的灰区边界，都应绑定固定 Golden Eval Set 或下游指标自动校准，并将血缘审计列随主表一起落盘。
 5. **逻辑声明统一，物理执行允许专精分工**：PB 级离线多模态语料清洗与毫秒级高并发在线 RAG 在物理架构上短期内仍会各自专精，但它们正借由 **Apache Arrow 内存格式**与 **Iceberg / Paimon / Lance 开放表格式**在逻辑层彻底合流。
 
-往后看两到三年，SQL 引擎与大模型融合的主线已经十分明朗：**一是**从今天仍需显式指定模型名与级联阈值，迈向只需声明“精度目标 + 预算上限”的**多目标帕累托语义 CBO**；**二是**打通查询优化器的 `PrefixLocality` 物理属性与分布式 KV-Cache 路由层（Mooncake / LMCache / SGLang Router）的**跨层协同协议**；**三是**在线**自蒸馏闭环**走向成熟——让数据库自动将模式稳定的 LLM 算子编译为高速确定性代码或小模型，仅在数据分布漂移时唤起旗舰大模型兜底，真正把大模型能力内化成关系引擎的一等基础原语。
+往后看两到三年，SQL 引擎与大模型融合的主线已经十分明朗：**一是**从今天仍需显式指定模型名与级联阈值，迈向只需声明“精度目标 + 预算上限”的**多目标帕累托语义 CBO**；**二是**打通查询优化器的 `PrefixLocality` 物理属性与分布式 KV-Cache 路由层（Mooncake / LMCache / SGLang Router）的**跨层协同协议**；**三是**作为后续值得探索的演进方向，在线**自蒸馏闭环**有望逐步成熟——当某个 LLM 算子的输入输出模式高度稳定时，系统自动将其编译为高速确定性规则或轻量小模型，仅在数据分布漂移时唤起旗舰大模型兜底，真正把大模型能力内化成关系引擎的一等基础原语。
 
 ---
 
-> **参考与调研基线**
+> **延伸阅读与参考基线**
+> - **站内关联阅读**：本篇聚焦 **SQL × LLM 融合内核的代数抽象、语义优化与四池执行机制**；若想对比各大云数仓 AI Functions 的产品生态与离线批推理选型，可看[《AI Functions 与大模型离线数据管线演进》]({{< relref "2026-11-20-ai-functions-and-llm-data-pipelines.md" >}})；若想追溯 SQL 与 Python 生态（Snowpark、Spark Connect、MaxFrame、Daft）的十年融合脉络，可看[《SQL 与 Python 生态的十年博弈》]({{< relref "2026-11-22-sql-and-python-ecosystem-convergence-in-ai-era.md" >}})。
+> - **语义优化与谓词排序论文**：第 3 节正文内链对应 Hellerstein & Stonebraker（SIGMOD 1993）、Palimpzest（CIDR 2025）、LOTUS（arXiv:2407.11418）、DocETL（arXiv:2410.12189）及 Optimizing LLM Queries in Relational Workloads（arXiv:2403.05821）。
 > - **工业界云数仓与 AI-Native 栈公开文档（2025–2026）**：Google Cloud BigQuery（`Object Table`/`ObjectRef`、BQML、`VECTOR_SEARCH`/`AI.SEARCH`、`AI.IF`/`AI.GENERATE`）；Snowflake Cortex AISQL（`FILE`、`AI_PARSE_DOCUMENT`、`AI_FILTER`/`AI_JOIN`/`AI_AGG`、Cortex Search、SPCS）；Databricks Mosaic AI（Unity Catalog Volumes、`ai_parse_document`/`ai_mask`/`ai_query`、Photon、Ray on Spark、Mosaic AI Vector Search）；Daft + Lance / Iceberg v3 / Paimon Blob 与 vLLM / SGLang / Mooncake 公开架构文档。
 > - **多模态去重与向量聚类实证**：Meta AI *SemDeDup* & *D4* · Hugging Face *FineWeb / FineWeb-2* 技术报告 · NVIDIA NeMo Curator & RAPIDS cuML / FAISS GPU 官方文档。

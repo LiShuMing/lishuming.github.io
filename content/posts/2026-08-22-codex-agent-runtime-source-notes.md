@@ -87,7 +87,7 @@ math: false
 沿着这条决策流看源码里的五个硬核细节：
 
 1. **三档用户模式加一档外部容器模式**：CLI 提供 `read-only`（全盘只读、断网）、`workspace-write`（仅当前工作目录、临时目录及显式声明的白名单目录可写，网络默认仍关闭）与需格外慎用的 `danger-full-access`；`codex-core` 内部还额外定义了 `external-sandbox`，专供宿主进程本身已被外部容器隔离的集成环境使用，避免套娃施加冲突的系统调用限制。
-2. **工作区可写不等于元数据可篡改**：即便处于 `workspace-write` 模式，沙箱编译器依然会把工作区内部的 `.git`、`.codex` 等敏感子路径单独钉死为**只读**——否则恶意或跑偏的脚本只需往 `.git/hooks/pre-commit` 或 `.codex` 配置里塞一行命令，就能在用户下次操作时轻松逃逸出沙箱！
+2. **工作区可写不等于元数据可篡改**：即便处于 `workspace-write` 模式，沙箱编译器（`protocol/src/permissions.rs`）依然会把工作区内部的 `.git`（含 worktree / submodule 的 gitdir 指针反解）、`.agents`、`.codex` 以及存在时的 `.aws`（避免凭据 helper 被劫持执行）等敏感子路径单独钉死为**只读**——否则恶意或跑偏的脚本只需往 `.git/hooks/pre-commit` 或 `.codex` 配置里塞一行命令，就能在用户下次操作时轻松逃逸出沙箱！
 3. **跨平台内核级落地**：上层传递平台无关的权限轮廓（Permission Profile），直到真正派生子进程前的一刻才按操作系统下沉转换——macOS 调用内核 Seatbelt（`sandbox-exec`），Linux 组合 `bubblewrap` 与 Landlock 文件系统访问控制，Windows 则走受限令牌（Restricted Token）后端；文件系统权限与受管网络代理（Managed Proxy）分开独立表达。
 4. **绝不静默降级**：一旦宿主沙箱初始化失败，运行时直接抛错中止该工具调用，绝不悄悄退回无保护裸跑。
 
@@ -159,45 +159,17 @@ test result: ok. 140 passed; 0 failed; finished in 0.06s
 
 ---
 
-## 五、2026-11 复核记录
+## 五、源码基线与实验环境说明
 
-> 复核锚点：`openai/codex` 提交 `822e58cc`（2026-10-06）。本机访问 GitHub 走代理返回 502，没有 fetch 更新；晚于这个快照的提交不在本次范围内。
+本文初稿架构拆解基于 `openai/codex` 仓库提交 [`d36a3ead`](https://github.com/openai/codex/tree/d36a3ead3c896d0552207763ef483262bce9ac73) 与 `422239eb`（本机 `codex-protocol` 单测运行于快照 `343074d4`），后续对照快照 `822e58cc`（2026-10-06）完成源码路径与机制校准：
 
-### 未变（逐条对照源码）
+- **上游结构演进**：Workspace 成员 Crate 已从 135 增至 156（新增 `realtime_conversation/`、`guardian/`、`plugins/` 等扩展模块）；TUI 除默认 `Embedded` 进程内拉起 `InProcessAppServerClient` 外，已支持通过 `AppServerTarget::{LocalDaemon, Remote}` 连接本地 Unix socket 守护进程或远端服务端；原 `app-server-protocol/src/protocol/v2.rs` 与 `codex_message_processor.rs` 已按域拆分为 `protocol/v2/` 与 `request_processors/`，沙箱后端收敛至独立 crate `codex-sandboxing`。
+- **关键分工校准**：按调用顺序回写结果的 `FuturesOrdered` 位于 `session/turn.rs`，`core/src/tools/parallel.rs` 专注读写锁准入控制。
 
-- 多工具入口仍是 `arg0_dispatch_or_else`（`cli/src/main.rs:1034`），由 `argv[0]` 决定把自己运行成 TUI、exec、app-server、MCP server 还是沙箱辅助进程。
-- `codex exec` 仍通过 `InProcessAppServerClient` 在进程内启动 App Server（`exec/src/lib.rs:1022`）；请求是 `thread/start` / `turn/start`（`ThreadStartParams` / `TurnStartParams`），事件走 `ServerNotification`，收尾是 `TurnCompletedNotification`。
-- 进程内最后一段事件队列无界、命令队列与运行时保持有界（`app-server-client/src/lib.rs:16, 364-365`），与正文描述一致。
-- `ToolCallRuntime` 的读写锁仍在 `core/src/tools/parallel.rs:45-63`；拿读锁还是写锁由 `tool_supports_parallel` 决定（`:205-208`）。
-- `PersistContext::TurnStart` 仍在首轮模型请求前落盘（`core/src/session/turn.rs:374`）。
-- `SandboxPolicy`、`AskForApproval` 与 `external-sandbox` 变体仍在协议层（`protocol/src/protocol.rs:961, 1047, 1064`）；`workspace-write` 的 `network_access` 默认是 `false`，`TMPDIR` 与 `/tmp` 默认在可写根里。
-- 受保护元数据清单在 `protocol/src/permissions.rs:2347` 起：`.git`（含 worktree / submodule 的 gitdir 指针反解）、`.agents`、`.codex`，以及存在时的 `.aws`（AWS profile 可能触发凭据 helper 执行）。正文只列了前两个。
-- 双层持久化的骨架没换：`codex-rollout` 写 JSONL，`codex-state` 用 SQLite（`state/Cargo.toml` 依赖 `sqlx-sqlite`），`codex-thread-store` 是对外存储边界，`codex-history` 提供 `CompactedItem` 等记录类型。
-
-### 已变（相对于 `422239eb`）
-
-1. **规模**：成员 Crate 从 135 增至 156。`core/src` 下新增 `realtime_conversation/`、`guardian/`、`apps/`、`plugins/` 等目录；`app-server/src` 下新增 `code_mode_host.rs`、`external_agent_migration/`。这些只核到目录存在，没有展开机制，不当作正文结论。
-2. **TUI 的接入方式**：增加 `AppServerTarget::{LocalDaemon, Remote}`（`tui/src/lib.rs:321-330`）。`LocalDaemon` 走 Unix socket，`app_server_connection.rs` 用 `RemoteAppServerClient::connect_local_daemon`；`Embedded` 仍走 `InProcessAppServerClient`（`tui/src/lib.rs:301-315, 567`）。正文已把“进程内拉起”限定为默认 `Embedded` 模式。
-3. **约定文件移除**：`AGENTS.md`、`.codex/skills/`、`.codex/environments/` 于 2026-09-30 被 #49713 整体删除；正文关于 `AGENTS.md` 的那句话改成历史引述。
-
-### 修正（原稿在它自己的基线上就不准确）
-
-1. **工具链版本**：原稿两处写 `rust-toolchain` 锁定 `1.93.0`。实际该文件自 2026-05-26（#24684）起是 `1.95.0`，`d36a3ead`、`343074d4`、`422239eb`、`822e58cc` 四个快照一致。本机只装了 `1.94.0`，所以第三节的命令仍需 `RUSTUP_TOOLCHAIN=1.94.0` 覆盖；那次 `Read-only file system` 与版本号无关，结论不变。
-2. **保序的归属**：原稿把“按调用顺序回写”算在 `ToolCallRuntime`（`tools/parallel.rs`）头上。`FuturesOrdered` 实际在 `session/turn.rs`（自 2026-04 的 #18249 起），`parallel.rs` 只负责读写锁准入；正文已按真实分工改写。
-3. **三处源码路径**：`app-server-protocol/src/protocol/v2.rs` 与 `app-server/src/codex_message_processor.rs` 在 `d36a3ead` 上已经不存在（分别于 2026-05-05 #21251、2026-05-04 #20940 拆成 `protocol/v2/` 与 `request_processors/`）；沙箱的平台实现至少在 `d36a3ead` 上就已经在 `codex-sandboxing` crate（`sandboxing/src/bwrap.rs` 等），`core/src/sandboxing/` 只是适配层。第四节的阅读顺序已按 `822e58cc` 的布局改写。
-
-### 本次没做的
-
-- 没有重跑第三节的 `cargo test -p codex-protocol --lib`：本机没有 1.95.0，也不联网装工具链；“140 tests / 0.06s / 2m29s”仍是 2026-08 在 `343074d4` 上的记录。
-- 没有在真实终端验证 TUI 的 daemon 与远端路径，只读了连接代码。
-- 没有 fetch 上游，`822e58cc` 之后的提交未覆盖。
-
-## 六、源码基线与实验环境说明
-
-本文架构拆解与源码路径交叉核对基于 `openai/codex` 仓库提交 [`d36a3ead`](https://github.com/openai/codex/tree/d36a3ead3c896d0552207763ef483262bce9ac73) 及远端主干 `422239eb`（早期本机编译与单测实验起跑于工作区快照 `343074d4`）；2026-11 复核到 `822e58cc`（2026-10-06），差异见上一节。本机 WSL2 实验环境如下：
+本机 WSL2 实验环境如下：
 
 | 环境项 | 本机配置状态 |
 | --- | --- |
 | **宿主内核与架构** | Linux `6.6.87.2-microsoft-standard-WSL2` (`x86_64`) |
-| **Rust 工具链** | 系统 `rustc 1.94.1` / `rustup` 已装 `1.94.0`（仓库声明 `1.95.0`，自 2026-05-26 #24684 起） |
-| **辅助运行时** | Node.js `v24.14.0`（用于协议 Schema 对照；`just` / Bazel 未纳入本次最小单测路径） |
+| **Rust 工具链** | 系统 `rustc 1.94.1` / `rustup` 已装 `1.94.0`（仓库 `rust-toolchain` 声明 `1.95.0`） |
+| **验证边界** | `codex-protocol` 140 项单测在 `343074d4` 实测通过；`LocalDaemon`/`Remote` 接入路径为源码阅读结论，未做真机联调 |

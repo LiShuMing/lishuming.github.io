@@ -82,7 +82,7 @@ Fuxi 论文所说的“用户透明容错（User-Transparent Failover）”，�
 
 相比 YARN Container，早期 **Kubernetes Pod** 的刚性甚至更强——Pod Spec 中的 `resources.requests/limits` 在调度绑定后属于不可变字段。在 2025–2026 年，云原生调度栈通过四个层次的合作，终于把动态调配拼图补全：
 
-1. **KEP-1287（In-Place Pod Vertical Scaling）落地 GA**：历经多个大版本打磨，原位 Pod 垂直伸缩在 **Kubernetes v1.33 晋升 Beta**、在 **v1.35 正式进入 Stable（GA）**。通过新增 `/pods/<name>/resize` 子资源，并将实际生效配额反映在 `status.containerStatuses[*].resources` 中，`kubelet` 能够直接驱动底层 `containerd`/cgroup 在不重建 Pod 的情况下热调整 CPU 与内存。
+1. **KEP-1287（In-Place Pod Vertical Scaling）落地 GA**：历经多个大版本打磨，原位 Pod 垂直伸缩在 **Kubernetes v1.33 晋升 Beta**、在 **v1.35 正式进入 Stable（GA）**。跟踪一次真实的倾斜扩容过程就能看出它跨出了多大一步：当一个跑着 16 GB 内存的计算 Pod 在运行中途撞上数据倾斜需要扩到 32 GB 时，控制器不再删 Pod 重建，而是向 `/pods/<name>/resize` 子资源发起 PATCH；`kubelet` 确认节点剩余水位充足后，直接调用底层 `containerd` 改写该容器的 Linux cgroup v2 `memory.max` 上限，并将生效后的真实配额写回 `status.containerStatuses[*].resources`。容器内进程毫秒级拿到新内存额度且无需重跑前序状态——不过这同样暴露了最后半公里的现实约束：**向上扩容易，向下缩难**，自带固定 `-Xmx` 堆的 JVM 或未主动归还缓存的 C++ 分配器若不释放物理页，底层 cgroup 依然无法硬压回去。
 2. **Volcano、YuniKorn 与 Kueue 的职责分工**：**Volcano** 用 `PodGroup` 解决了批/AI 作业的 Gang Scheduling（All-or-Nothing 防死锁）和队列抢占；**Apache YuniKorn** 将 YARN 式的层级弹性队列和公平性算法引入 K8s；**Kueue** 则把“队列准入控制（`ClusterQueue` / `Workload`）”剥离出 Pod 放置阶段，并在 KEP-1287 就绪后通过追踪容器实际资源状态变更实现配额实时回吐，免去因阶段性资源波动触发整组作业撕毁重建。
 3. **Alibaba Koordinator 的节点混部实践**：面对在线微服务（Latency-Critical, LC）与离线批/AI 作业（Best-Effort, BE）的混部诉求，**Koordinator** 在节点侧部署 DaemonSet 代理 **`koordlet`**（角色高度对应 `FuxiAgent`），持续采样 CPI 与 PSI 等微架构干扰指标，将 LC 作业承诺但未实际消耗的资源动态超卖放大（Resource Amplification）给 BE 作业，一旦察觉延迟干扰立即在节点侧毫秒级收紧 BE 的 cgroup 配额。
 
@@ -98,7 +98,7 @@ Fuxi 论文所说的“用户透明容错（User-Transparent Failover）”，�
 
 ## 四、Failover 的真正分水岭：局部重启易得，无感“活体收编”难求
 
-对照 `maxcompute-deep-dive.md` 原文最后一句——*“JobMaster 具备更强的 task-level failover 能力，无需 AM 重启”*——如果把这句拆开核验，会发现两层截然不同的工程现实。
+讨论调度器容错时，经常会听到一句笼统的赞美：“某某调度器支持任务级容错，不需要重启主控（AM）”。如果把这句话放到真实故障现场拆开核验，会发现**“Worker 挂了保 AM”**和**“AM 挂了保运行中的 Task”**完全是两道难度相差一个数量级的工程命题。
 
 ### 4.1 节点/任务挂了：开源引擎同样无需重启 AM，但隔离粒度有别
 
@@ -110,13 +110,14 @@ Fuxi 论文所说的“用户透明容错（User-Transparent Failover）”，�
 
 ### 4.2 主控（AM / JobMaster / Driver）挂了：开源为何很少敢做“活体收编”？
 
-当故障直接砸在 **JobMaster / ApplicationMaster 自己头上**时，Fuxi 与开源界的技术分水岭才真正显现出来。
+当故障直接砸在 **JobMaster / ApplicationMaster 自己头上**时，Fuxi 与开源界的技术分水岭才真正显现出来。不妨把一个具体的生产场景搬上白板：**一台 200 节点的批处理 Shuffle 作业已经跑完 78%（156 个 Task 完成，44 个正在算数据），此时负责全局协调的 `JobMaster` / `Driver` 进程所在宿主机突然断电重启。** 接下来 30 秒内，四套系统会走出截然不同的恢复路径：
 
-- **YARN `WorkPreservingAMRestart` 的“半程难题”**：YARN 其实从 2.6+ 起就支持工作保留式 AM 重启——当 AM 崩溃时，RM 不杀掉正在跑的底层 Container，并在新 AM 重新注册时把 `containersFromPreviousAttempt` 列表交还回去。问题在于，**YARN 保住了操作系统的进程壳，却保不住应用框架内存里的运行时图状态**。如果 Spark Driver 在 YARN 上崩溃，新启动的 Driver 拿回一堆活着却“失忆”的 Executor 进程，因为内存里丢失了当前 Stage 的 Partition 映射表、广播变量追踪与 Task Attempt 状态，往往仍不得不作废在途 Stage 重新来过（或依赖整作业级重试）。
-- **Flink JobMaster HA 的语义优先取舍**：Flink 开启 Zookeeper / K8s ConfigMap 高可用后，新接管的 Standby JobMaster 会从**最近一次成功的 Checkpoint/Savepoint** 恢复状态图，并把所有 TaskManager 上的执行进度回滚重置到检查点屏障。对于追求严格 Exactly-Once 语义的无限流计算来说，回滚重置是数学上最干净、最安全的做法，只是为此放弃了在途任务的无损延续。
-- **Ray 的去中心化代价**：Ray 把任务元数据与调度所有权（Ownership）下放给了发起调用的各个 `CoreWorker`，全局控制存储 GCS 仅维护 Actor 目录与 Placement Group 并支持重启而不打断运行中的 Worker 通信。但反过来，如果持有某批任务 Ownership 的 Driver/Caller 进程自身挂掉，它名下的任务子树依然会被连带清理——这是用单点透明接管换取极低调度延迟的刻意交换。
+- **Fuxi（真正的“活体收编”）**：`FuxiMaster` 察觉原 `JobMaster` 失联后立刻拉起新实例；新 `JobMaster` 从轻量级检查点读回已完成的那 156 个 Task 记录，同时 44 台健康节点上的 `FuxiAgent` 主动反向汇报各自本机仍在运行的 `Instance` 语义与进度。新 `JobMaster` 在线把这 44 个活体实例重新挂回状态机——**跑完的 78% 和正在跑的 22% 统统不丢，业务端甚至察觉不到主控曾经闪断过。**
+- **YARN `WorkPreservingAMRestart` + Spark（保得住进程壳，保不住内存账）**：YARN 从 2.6+ 起支持工作保留式 AM 重启——AM 崩溃时 RM 不杀掉那 44 个底层 Container，新 AM 注册时把 `containersFromPreviousAttempt` 交还回来。问题在于，**YARN 保住了操作系统进程壳，却保不住应用框架内存里的运行时图状态**：新拉起的 Spark Driver 拿回一堆活着却“失忆”的 Executor，内存里的 `MapOutputTracker` 分区映射、广播变量与 Stage Attempt 进度全部随旧 Driver 丢失，往往仍不得不作废在途 Stage 重新来过。
+- **Flink JobMaster HA（以回滚换数学干净）**：新接管的 Standby JobMaster 从最近一次成功完成的 Checkpoint/Savepoint 恢复状态图，并把所有 TaskManager 上的执行进度回滚重置到检查点屏障。对于追求严格 Exactly-Once 语义的无限流计算来说，回滚重置最安全，只是放弃了在途任务的无损延续。
+- **Ray（去中心化所有权的硬交换）**：Ray 把任务元数据与调度所有权（Ownership）下放给了发起调用的各个 `CoreWorker`，全局控制存储 GCS 重启不会打断运行中的 Worker 通信；但如果故障正好砸在持有这批任务 Ownership 的 Driver/Caller 进程上，它名下的任务子树依然会被连带清理——这是用单点透明接管换取微秒级本地调度的刻意交换。
 
-相比之下，Fuxi 之所以能把“JobMaster 崩溃后直接收编健康节点上仍在跑的 Task Instance”做进生产主干，归根结底是因为它**把调度与执行协议绑在了同一套受控生态之内**：`FuxiMaster` 只存不可变 Hard State、`FuxiAgent` 精准汇报当前存活的 `Instance` 语义（而不只是一个模糊的进程 PID）、`JobMaster` 围绕批处理确定性 DAG 做轻量任务级检查点——三者跨越了开源体系中“通用基础设施层不理解作业内部 Task 语义”的那道信息鸿沟。
+可见，Fuxi 之所以能把“JobMaster 崩溃后直接收编健康节点上仍在跑的 Task Instance”做进生产主干，归根结底是因为它**把调度与执行协议绑在了同一套受控生态之内**：`FuxiMaster` 只存不可变 Hard State、`FuxiAgent` 精准汇报存活 `Instance` 语义（而非模糊的 PID）、`JobMaster` 围绕批处理确定性 DAG 做轻量任务级检查点——三者跨越了开源体系中“通用基础设施层不理解作业内部 Task 语义”的信息鸿沟。
 
 ---
 

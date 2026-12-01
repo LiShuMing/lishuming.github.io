@@ -36,23 +36,23 @@ math: true
 
 ---
 
-## 1. Production Database / Cloud-Native DB / Storage
+## 一、云原生数据库、分层存储与横向扩展 OLTP
 
 如果用最朴素的方式给生产数据库扩容，无非两条路：存储装不下就挂更便宜的远程盘，单机写不动就按哈希切分片。但一旦动手拆分，三个隐性代价就会立刻冒头：**操作系统块层根本不知道哪个 8KB 页马上还要被访问、上百万个共识分片光是续租心跳就能把 CPU 打满、跨分片事务一旦引入中心协调器又会变成新的单点瓶颈。** 本组 7 篇论文正是各大厂针对这些拆解副作用交出的工程答卷。
 
-| **#** | **Paper** | **下载链接** | **主要内容与核心看点** |
+| **#** | **Paper** | **下载链接** | **核心问题与机制看点** |
 |---:|---|---|---|
-| 1 | **ByteGraph-Dione: An Adaptive Dual-Format Graph Engine with Hotspot Awareness and Transaction Efficiency for Production-Scale Workloads** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803073) / [ACM DOI](https://dl.acm.org/doi/10.1145/3788853.3803073) | 字节跳动面向超大规模生产负载的双格式（Dual-Format）图引擎。图系统长期卡在一个结构性矛盾上：紧凑邻接数组适合高速多跳遍历，但高频边增删改极易引发锁争用与重写放大；可变动态结构写入友好，读局部性又差。从议题定位看，精读全文时最值得重点追问三件事：两种物理格式各自承接哪类读写路径？在线热点感知与后台格式转换如何控制切换抖动？图遍历快照与并发事务更新之间怎样定义冲突边界？ |
-| 9 | **Scalable Leader Leases For Multi Consensus Groups in CockroachDB** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803081) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803081) | CockroachDB 剖析海量 Raft Range（多共识组）下的 Leader Lease 扩展瓶颈。为了免去每次本地读都走一轮多数派 Quorum，分布式数据库普遍依赖租约（Lease）由 Leaseholder 直接安全服务读请求；但当单节点承载成千上万个 Range 时，逐个 Range 独立续租和迁移就会演变成控制面风暴。这篇论文直击 **Read Lease 生命周期、Range 负载均衡迁移、故障切换安全性与防陈旧读（Stale Read Safety）** 的工程细节，做 Multi-Raft 或分布式 KV 的工程师不容错过。 |
-| 11 | **Scalable and Resilient Storage Tier for Azure SQL Hyperscale** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803083) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803083) | 微软系统复盘 Azure SQL Hyperscale（早期代号 Socrates）存储底座的可扩展与韧性演进。它把传统单机 SQL Server 紧耦合的页面缓冲、日志刷盘与备份恢复彻底拆解为独立的日志服务（Log Service）、弹性分片页服务（Page Server）与远端持久存储。阅读重点在于生产规模化之后如何压平 Page Server 补页尾延迟、加速副本追赶（Catch-up）与崩溃恢复，并在局部节点失联时守住 SLA。 |
-| 12 | **CloudJump III: Optimizing Cloud Databases for Tiered Storage** | [作者版 PDF](https://desert0616.github.io/pdf/CloudjumpIII.pdf) / [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803084) | 阿里云 CloudJump 第三代架构，核心主张非常犀利：**云数据库的冷热分层绝不能做在语义盲目的块设备或文件系统层，而必须深植进数据库内核的 Buffer Manager。** 它在页面淘汰（Eviction）与刷盘（Flush）控制点引入引擎感知的数据放置策略，综合页面类型（索引内节点 vs 数据叶页）、年龄、表身份及恢复/快照语义，在本地 NVMe、远程块存储与对象存储（Object Storage）之间动态调度，从而大幅压缩昂贵快层容量占用，同时保住接近全本地 SSD 的吞吐与平稳尾延迟。 |
-| 18 | **Aurora PostgreSQL Limitless Database: Building a Highly Scalable OLTP Database** | [作者版 PDF](https://software.imdea.org/~gotsman/papers/limitless-sigmod26.pdf) / [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803089) | AWS Aurora PostgreSQL Limitless 的横向扩展（Scale-out）架构论文。经典 Aurora 虽然解耦了存储，但仍受困于单 Writer 计算上限；Limitless 在保留原汁原味 PostgreSQL 生态兼容性的前提下，引入无提交状态的 Router Fleet 与底层各自挂载 Aurora 共享存储的 Shard Fleet，依托有界时钟（Amazon Time Sync）实现标量时间戳 MVCC，并用参与分片自举的 Lead-Shard 非阻塞 2PC 避开了全局中心事务管理器，向百万级 TPS 与 PB 级事务规模演进。 |
-| 19 | **TDSQL-Boundless: A Distributed Database System for Large-scale Heterogeneous Multi-Table Workloads** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803090) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803090) | 腾讯 TDSQL 面向大规模异构多表混合负载的分布式数据库实践。真实企业核心库很少是教科书里那种“单主键点查”的规整模型，往往同时混杂着高频短事务、跨多表复杂关联与倾斜热点。从公开定位出发，阅读全文时可以顺着“数据自动切分与共置（Collocation）路由 → 跨分片分布式事务开销 → 多表复杂 Join 下推 → 多业务资源隔离”这条链路检验其内核取舍。 |
-| 24 | **Twenty Years of Bigtable** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803095) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803095) | Google Bigtable 二十年工业演进长卷。2006 年的原始 Bigtable 奠定了 Tablet 切分、LSM-Tree + SSTable 与底层分布式文件系统协同的经典范式；二十年间硬件从机械盘换成了闪存与高速网络，工作负载也从网页索引一路扩展到全球多租户实时服务。阅读这类跨时代复盘，最宝贵的视角是看它**如何在维持上层宽表契约稳定的同时，在内部持续重写元数据管理、Compaction 调度、跨地域复制与多租户隔离边界。** |
+| 1 | **ByteGraph-Dione: An Adaptive Dual-Format Graph Engine with Hotspot Awareness and Transaction Efficiency for Production-Scale Workloads** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803073) / [ACM DOI](https://dl.acm.org/doi/10.1145/3788853.3803073) | 字节跳动面向超大规模生产负载的双格式（Dual-Format）图引擎：针对紧凑邻接数组读快写难与动态结构写快读差的经典矛盾，引入热点感知的双格式自适应存储以兼顾遍历效率与事务更新。（仅公开摘要） |
+| 9 | **Scalable Leader Leases For Multi Consensus Groups in CockroachDB** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803081) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803081) | CockroachDB 解决单节点承载海量 Multi-Raft Range 时的 Leader Lease 续租与迁移风暴，在避免每次读都走 Quorum 的同时严守故障切换期的防陈旧读安全边界。（仅公开摘要） |
+| 11 | **Scalable and Resilient Storage Tier for Azure SQL Hyperscale** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803083) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803083) | 微软系统复盘 Azure SQL Hyperscale 存储底座（独立 Log Service + 弹性分片 Page Server + 远端持久存储）在超大规模生产下的补页尾延迟控制、副本追赶与局部失联韧性。（仅公开摘要） |
+| 12 | **CloudJump III: Optimizing Cloud Databases for Tiered Storage** | [作者版 PDF](https://desert0616.github.io/pdf/CloudjumpIII.pdf) / [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803084) | 阿里云 CloudJump 第三代架构：核心突破在于把冷热分层从语义盲目的块设备层上提到 **Buffer Manager 内核**，在页面淘汰（Eviction）与刷盘（Flush）时综合页类型（B+ 树内节点 vs 叶页）、页龄、表身份与快照语义，在本地 NVMe、远程块存储与对象存储间动态调度，兼顾低存储成本与近本地 SSD 吞吐。 |
+| 18 | **Aurora PostgreSQL Limitless Database: Building a Highly Scalable OLTP Database** | [作者版 PDF](https://software.imdea.org/~gotsman/papers/limitless-sigmod26.pdf) / [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803089) | AWS Aurora PostgreSQL 横向扩展架构：通过无状态 Router Fleet + 挂载 Aurora 共享存储的 Shard Fleet 打破单 Writer 上限，借 Amazon Time Sync 有界时钟实现标量时间戳 MVCC，并由参与分片自举 Lead-Shard 非阻塞 2PC 消除全局中心事务管理器瓶颈。 |
+| 19 | **TDSQL-Boundless: A Distributed Database System for Large-scale Heterogeneous Multi-Table Workloads** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803090) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803090) | 腾讯 TDSQL 面向真实企业异构多表混合负载（高频短事务、跨多表复杂关联与热点倾斜并存）的分布式架构实践，重点围绕分片共置路由、跨分片事务与多表查询下推展开。（仅公开摘要） |
+| 24 | **Twenty Years of Bigtable** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803095) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803095) | Google Bigtable 二十年工业演进复盘：在保持上层宽表接口契约二十年不变的前提下，顺应闪存与高速网络代际更替持续重构元数据管理、Compaction 调度、跨地域复制与多租户隔离。（仅公开摘要） |
 
 ---
 
-## 2. Query Engine / OLAP / Data Warehouse / AISQL
+## 二、查询引擎、云数仓、硬件加速与 AISQL
 
 在分析型引擎里，单核向量化扫描的红利已经接近饱和，真正的生产账单开始向两头转移：一头是**计划与维护成本**——缺统计信息或集群资源抖动导致选错计划，或者每天全量重算 ETL 管道烧掉成倍算力；另一头是**异构算子成本**——把硬件加速器或大模型推理原语直接嵌进 SQL 后，PCIe 数据搬运和每秒几美分的 Token 账单随时可能吞掉全部优化收益。
 
@@ -67,64 +67,75 @@ math: true
 
 ---
 
-## 3. Recommendation / Feature Engineering / Shuffle / ML Data Infrastructure
+## 三、推荐特征计算、训推存储与弹性 Shuffle
 
 大规模推荐与机器学习基础设施长期忍受着两处高昂的“管道割裂税”：一是**训推数据割裂**——离线训练追求高带宽顺序吞吐历史样本，在线推理（Serving）追求毫秒级点查最新特征与 Embedding，维护两套存储既翻倍烧钱又常闹特征穿越/不一致；二是**Shuffle 中间态脆弱**——超大规模分布式作业卡在细碎随机 I/O 与单节点故障引发的连环重算上。
 
-| **#** | **Paper** | **下载链接** | **主要内容与核心看点** |
+| **#** | **Paper** | **下载链接** | **核心问题与机制看点** |
 |---:|---|---|---|
-| 6 | **TokaDB: A Unified Storage Engine for Training-Serving Data Management in Large Recommendation Models** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803078) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803078) | 字节跳动联合华中科技大学提出的推荐大模型训推一体存储引擎 **TokaDB**。要把离线海量顺序读与在线高并发低延迟读写塞进同一套引擎，核心硬仗在于物理布局与资源隔离：高频实时特征写入怎样压制写放大？训练任务大吞吐拉取快照样本时，如何保证不抢占在线 Serving 的内存与尾延迟预算？从公开议题出发，全文的快照多版本机制与冷热分层策略非常值得对照研读。 |
-| 7 | **NebulaSQL: A Large-scale Feature Computation System for Online Recommendation** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803079) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803079) | 阿里巴巴面向在线推荐的大规模特征计算系统 **NebulaSQL**。推荐业务里充斥着复杂的滑动窗口、多路序列交叉与自定义算子（UDF），过去常由业务团队手写 C++ 胶水代码拼凑。NebulaSQL 将在线特征工程收拢进类 SQL 声明式编译与优化框架中，重点解决**离线/在线特征计算逻辑同源一致、有状态增量更新，以及严苛毫秒级 SLA 下的执行定制优化**。 |
-| 14 | **FuxiShuffle: An Adaptive and Resilient Shuffle Service for Distributed Data Processing on Alibaba Cloud** | [arXiv PDF](https://arxiv.org/pdf/2602.22580) / [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803085) | 阿里云 MaxCompute/Fuxi 生产级远程 Shuffle 服务 **FuxiShuffle**。它跳出了静态“全走内存”或“全落磁盘”的非黑即白选择，把数据交换做成一套由实时遥测驱动的自适应控制面：根据预测运行时与实时内存水位动态切换内存/盘古磁盘介质，用 **Progressive Scheduling** 在上游进度跨过动态阈值时提前拉起下游边产边读，按每个数据块的重建代价按需挂载双副本备份，并在节点故障时通过版本与校验和实现**不丢弃下游已读进度的增量恢复（Incremental Recovery）**。 |
+| 6 | **TokaDB: A Unified Storage Engine for Training-Serving Data Management in Large Recommendation Models** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803078) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803078) | 字节跳动与华中科技大学提出的推荐大模型训推一体存储引擎 **TokaDB**：在一套引擎内同时承接离线高吞吐快照训练读与在线低延迟高频特征读写，缓解双套存储成本与特征不一致问题。（仅公开摘要） |
+| 7 | **NebulaSQL: A Large-scale Feature Computation System for Online Recommendation** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803079) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803079) | 阿里巴巴面向在线推荐的大规模特征计算系统 **NebulaSQL**：用类 SQL 声明式编译框架统一离线与在线特征逻辑（滑动窗口、序列交叉与自定义算子），满足在线毫秒级 SLA。（仅公开摘要） |
+| 14 | **FuxiShuffle: An Adaptive and Resilient Shuffle Service for Distributed Data Processing on Alibaba Cloud** | [arXiv PDF](https://arxiv.org/pdf/2602.22580) / [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803085) | 阿里云 MaxCompute/Fuxi 生产级远程 Shuffle 服务 **FuxiShuffle**：基于实时遥测在内存与盘古磁盘间动态切换，用 **Progressive Scheduling** 在上游越过阈值时提前拉起下游边产边读，按重建代价按需挂载双副本，并借版本与校验和实现**不丢弃下游已读进度的增量故障恢复**。 |
 
 ---
 
-## 4. Graph / Consensus / Blockchain
+## 四、一体化图引擎、并行共识与受监管账本
 
 这一组 4 篇论文分别落脚在**图计算/图挖掘**与**分布式共识/状态机复制**。看似分属两个子领域，底层搏斗的其实是两类经典的系统扩展极限：图负载挑战的是**非规则指针跳转与高阶子图枚举带来的组合中间态爆炸**；而新型共识与账本引擎挑战的则是 **Paxos/Raft 单 Leader 全序日志在无冲突并发事务面前的中心化排队瓶颈**。
 
-| **#** | **Paper** | **下载链接** | **主要内容与核心看点** |
+| **#** | **Paper** | **下载链接** | **核心问题与机制看点** |
 |---:|---|---|---|
-| 4 | **Poseidon: A OneGraph Engine** | [作者版 PDF](https://olafhartig.de/files/BebeeEtAl_SIGMOD2026_CameraReadyVersion.pdf) / [arXiv PDF](https://arxiv.org/pdf/2510.11166) / [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803076) | AWS Neptune Analytics 背后的核心图引擎 **Poseidon**。长期以来，属性图（LPG）与语义网（RDF）、在线图事务查询与全图分析算法往往分属不同系统。Poseidon 扩展 openCypher 打通 RDF/LPG 互操作（OneGraph），在内核层通过**无锁邻接表维护（Lock-free Adjacency List）、简洁二级索引（Succinct Indices）、分区堆内存、代价优化器统计信息与逻辑日志持久化**，把可变长路径匹配、图算法调用与动态事务更新揉进同一套存储执行底座。 |
-| 15 | **G2+D: A High Performance Distributed Graph Mining System** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803086) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803086) | 字节跳动面向风控、反欺诈与社区发现场景的高性能分布式图挖掘系统。不同于只找最短路径或一跳邻居的常规遍历，子图模式挖掘（Motif / Pattern Enumeration）每向外扩展一跳，候选同构状态就可能呈指数级膨胀，且超级节点极易把单台机器的通信与内存拖垮。精读全文时，重点关注它如何协同子图对称性破缺剪枝、跨机邻接缓存压缩与动态窃取负载均衡。 |
-| 21 | **Fabric-X: Scaling Hyperledger Fabric for Asset Exchange** | [IACR ePrint](https://eprint.iacr.org/2023/1717) / [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803092) | IBM Research 针对受监管金融资产交换重构的 **Fabric-X** 架构。换上数据库内核的眼镜来看，联盟链账本就是一台跨多信任域的确定性复制状态机（Deterministic Replicated State Machine）：传统“模拟背书 → 全局排序 → 串行验证落账”流水线在高并发资产划转下极易卡在排序带宽与状态校验锁上。Fabric-X 系统拆解了背书、排序与并行状态验证的流水线解耦，同时守住监管合规与防双花可串行化边界。 |
-| 23 | **RIOT: Replicated Independently-Ordered Transactions** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803094?download=true) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803094) | Neo4j、NVIDIA 与 UC Berkeley 联合提出的去中心化事务复制协议 **RIOT**。标准 Raft/Paxos 之所以简单稳健，是因为强迫所有写入无论是否冲突都去单 Leader 领一个全局单调递增的日志槽位；一旦跨地域部署或热点分散，这种人为全序就成了吞吐枷锁。RIOT 改在有向无环图（DAG）日志条目上做去中心化协调，让互不冲突的事务独立定序、并行复制提交，在消除单点 Leader 瓶颈的同时严格保持可串行化等价语义。 |
+| 4 | **Poseidon: A OneGraph Engine** | [作者版 PDF](https://olafhartig.de/files/BebeeEtAl_SIGMOD2026_CameraReadyVersion.pdf) / [arXiv PDF](https://arxiv.org/pdf/2510.11166) / [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803076) | AWS Neptune Analytics 核心图引擎 **Poseidon**：扩展 openCypher 打通属性图（LPG）与 RDF 互操作（OneGraph），在内核层以**无锁邻接表、简洁二级索引（Succinct Indices）、分区堆内存与逻辑日志**统一支撑事务更新、路径查询与全图分析。 |
+| 15 | **G2+D: A High Performance Distributed Graph Mining System** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803086) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803086) | 字节跳动面向风控、反欺诈与社区发现的高性能分布式图挖掘系统，应对高阶子图模式枚举中的组合状态爆炸与超级节点倾斜挑战。（仅公开摘要） |
+| 21 | **Fabric-X: Scaling Hyperledger Fabric for Asset Exchange** | [IACR ePrint](https://eprint.iacr.org/2023/1717) / [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803092) | IBM Research 针对受监管金融资产交换重构的 **Fabric-X**：解耦背书、排序与并行状态验证流水线，在突破传统账本串行校验瓶颈的同时守住防双花可串行化与合规边界。 |
+| 23 | **RIOT: Replicated Independently-Ordered Transactions** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803094?download=true) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803094) | Neo4j、NVIDIA 与 UC Berkeley 联合提出的去中心化事务复制协议 **RIOT**：改在 DAG 日志条目上协调，让互不冲突的事务绕开单 Leader 全局槽位独立定序并并行提交，同时保持可串行化等价。 |
 
 ---
 
-## 5. Vector / Multimodal / AI Data Platform
+## 五、分布式向量检索、企业 AI 助手与交互评测
 
 把向量检索与大模型助手搬进真实企业生产环境后，早年围绕“纯内存静态数据集裸跑 ANN QPS”的比拼迅速退居次席。真正决定系统生死的变成了三件事：**带复杂标量过滤与实时增删改时的召回率/成本曲线、细粒度企业权限与审计隔离，以及面对人类含糊不清的数据问题时能否多轮追问对齐意图。**
 
-| **#** | **Paper** | **下载链接** | **主要内容与核心看点** |
+| **#** | **Paper** | **下载链接** | **核心问题与机制看点** |
 |---:|---|---|---|
-| 17 | **LindormVector: A Distributed Vector Engine on a Cloud-Native Multi-Model NoSQL Database** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803088) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803088) | 阿里云云原生多模 NoSQL 数据库 Lindorm 上的分布式向量引擎。在 RAG 与海量电商/内容检索中，业务几乎从不发裸向量查询，而是要求“租户 ID + 时间窗口 + 全文关键词 BM25 + 向量相似度”联合过滤，同时底层文档还在持续实时写入。论文重点剖析如何在分布式多模底座内协同分片路由、增量向量索引更新、标量/全文/向量混合检索计划选择，以及高开销向量任务与常规 KV 点查之间的资源隔离。 |
-| 13 | **Building, Serving, and Growing a Conversational AI Assistant for Enterprise** | [作者版 PDF](https://www.sumitbhatia.net/papers/sigmod26.pdf) / [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3801880) | Adobe 面向企业生产环境构建、服务与持续演进对话式 AI 助手的全链路工程复盘。企业级助手最怕的不是某道百科题没答上来，而是越权吐出无权限访问的内部文档，或者在产品迭代后静默出现回答质量滑坡。论文从数据平台视角详述了企业异构知识接入、行/文档级访问控制透传、线上护栏与事故预防（Incident Prevention）、离线/在线双轨评估闭环及用户反馈飞轮。 |
-| 28 | **ConDABench: Interactive Evaluation of Language Models for Data Analysis** | [arXiv PDF](https://arxiv.org/pdf/2510.13835) / [Microsoft PDF](https://www.microsoft.com/en-us/research/wp-content/uploads/2026/05/3788853.3803099-1.pdf) / [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803099) | 微软针对交互式数据分析设计的评测基准 **ConDABench**。现有 Text-to-SQL 榜单大多假设用户一次性给出了毫无歧义的自然语言规范，且底表干净整洁；可现实里业务方的提问往往口径模糊、底表满是脏数据与隐式空值，分析师必须先查探数据再多轮追问确认。ConDABench 用多智能体工作流构造了 1,420 个多轮交互数据分析任务及配套评测底座，并揭示了一个警醒结论：**单轮解题分数更高的新模型，在需要长期多轮澄清与协作的数据探索中未必更稳。** |
+| 17 | **LindormVector: A Distributed Vector Engine on a Cloud-Native Multi-Model NoSQL Database** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803088) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803088) | 阿里云 Lindorm 云原生多模 NoSQL 上的分布式向量引擎，支撑租户/时间/BM25/向量混合过滤、实时增量更新以及向量检索与常规 KV 点查的资源隔离。（仅公开摘要） |
+| 13 | **Building, Serving, and Growing a Conversational AI Assistant for Enterprise** | [作者版 PDF](https://www.sumitbhatia.net/papers/sigmod26.pdf) / [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3801880) | Adobe 企业对话式 AI 助手的全链路工程复盘，详述异构知识接入、文档/行级访问控制透传、线上防越权护栏以及离线/在线双轨评估反馈飞轮。 |
+| 28 | **ConDABench: Interactive Evaluation of Language Models for Data Analysis** | [arXiv PDF](https://arxiv.org/pdf/2510.13835) / [Microsoft PDF](https://www.microsoft.com/en-us/research/wp-content/uploads/2026/05/3788853.3803099-1.pdf) / [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803099) | 微软交互式数据分析评测基准 **ConDABench**：包含 1,420 个含脏数据与口径模糊的多轮交互任务，揭示**单轮解题高分模型在长程多轮澄清与数据探索中未必更稳**。 |
 
 ---
 
-## 6. Observability / AIOps / Code-to-SQL / Migration
+## 六、Code-to-SQL 归因、AIOps 诊断与迁移
 
 数据库内核团队常有一种无力感：线上出了故障，监控大盘满屏飘红，几百条 SQL 同时变慢，DBA 既分不清谁是引发雪崩的始作俑者、谁只是被锁和 I/O 连累的受害者；好不容易抓到那条烂 SQL，转身去微服务代码库里一搜，却发现它早已被三层 ORM 框架动态拼接得面目全非。本组 3 篇论文精准切中了数据库与业务研发交界处的治理痛点。
 
-| **#** | **Paper** | **下载链接** | **主要内容与核心看点** |
+| **#** | **Paper** | **下载链接** | **核心问题与机制看点** |
 |---:|---|---|---|
-| 16 | **Learned Root-Cause SQL Prioritization and Diagnosis for Complex Database Performance Issues** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803087) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803087) | 美团联合华东师范大学提出的复杂数据库性能异常根因 SQL 排序与诊断系统。线上雪崩时，单纯按执行耗时或次数排 Top SQL 往往会抓错人——一条耗时并不算最长的未走索引更新，可能正死死攥着热点行锁或打满 IOPS，拖慢了后面上千条无辜点查。该工作聚焦从全实例负载退化、锁等待与多维资源竞争信号中剥离因果关系，直接输出可行动的根因 SQL 诊断优先级。 |
-| 20 | **SQLens: Continuous Code–to–SQL Visibility in the Wild** | [作者版 PDF](https://desert0616.github.io/pdf/SQLens.pdf) / [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803091) | 阿里巴巴打通业务代码与线上 SQL 双向映射的 **SQLens**。现代微服务里的 SQL 散落在 ORM 注解、动态条件分支与配置文件里，导致代码发版评审时看不见生成的慢 SQL，线上报警抓到慢 SQL 后又找不到该回滚哪个 Git 函数。SQLens 没有盲目把整座代码仓塞给大模型硬猜，而是**以静态程序分析锚定数据库调用点，驱动多协作智能体沿控制流与数据流精准还原 SQL 拼接模板与参数绑定，最后拿线上真实历史 SQL 日志做反向交叉验证**，沉淀出带版本演进的双向归因知识层。 |
-| 25 | **From JSON to Duality: Automated Application Migration from Document to Relational Databases** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803096) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803096) | Oracle 围绕 JSON Relational Duality Views（关系—文档对偶视图）展开的应用自动化迁移实践。文档数据库胜在应用层读写嵌套对象的直观敏捷，却常在跨文档规范化一致性与复杂分析关联上吃亏；Oracle 的对偶视图允许底层按规范化关系表存储、上层继续按 JSON 文档读写。阅读全文时值得重点核查：它如何从存量文档负载与查询模式自动推导底层关系模式分解？嵌套更新冲突、约束语义与残余人工校验边界落在何处？ |
+| 16 | **Learned Root-Cause SQL Prioritization and Diagnosis for Complex Database Performance Issues** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803087) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803087) | 美团与华东师范大学提出的复杂数据库性能异常根因 SQL 排序与诊断系统，在全实例锁等待与多维资源争用信号中区分“受害 SQL”与“始作俑者”。（仅公开摘要） |
+| 20 | **SQLens: Continuous Code–to–SQL Visibility in the Wild** | [作者版 PDF](https://desert0616.github.io/pdf/SQLens.pdf) / [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803091) | 阿里巴巴 **SQLens**：不让大模型盲猜整个代码仓，而是以**静态程序分析锚定数据库调用点 → 多智能体沿控制流/数据流还原 SQL 模板 → 拿线上真实 SQL 日志反向交叉验真**，构建持续演进的 Code-to-SQL 双向归因层。 |
+| 25 | **From JSON to Duality: Automated Application Migration from Document to Relational Databases** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803096) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803096) | Oracle 基于 JSON Relational Duality Views（关系—文档对偶视图）的应用自动化迁移实践，将文档数据库负载平滑迁移到底层规范化关系表同时保留上层 JSON 读写接口。（仅公开摘要） |
 
 ---
 
-## 7. Time Series / Compression / Caching / Cloud Storage Resource Pooling
+## 七、解耦内存缓存、接入池化与时序压缩
 
-最后一组聚焦于云基础设施最底层的**利润率工程**：在超大规模集群里，网关代理为了扛突发峰值往往常年空转冗余，监控时序浮点数每秒都在吞噬PB级磁盘，而湖仓一体分析引擎则夹在“本地 DRAM 太贵装不下”与“对象存储直接拉取太慢”之间。想把这笔冗余省下来，前提是**资源池化与缓存协议必须认清不同数据的生命周期与读写语义差异**。
+最后一组聚焦于云基础设施最底层的**利润率工程**：在超大规模集群里，网关代理为了扛突发峰值往往常年空转冗余，监控时序浮点数每秒都在吞噬 PB 级磁盘，而湖仓一体分析引擎则夹在“本地 DRAM 太贵装不下”与“对象存储直接拉取太慢”之间。想把这笔冗余省下来，前提是**资源池化与缓存协议必须认清不同数据的生命周期与读写语义差异**。
 
-| **#** | **Paper** | **下载链接** | **主要内容与核心看点** |
+| **#** | **Paper** | **下载链接** | **核心问题与机制看点** |
 |---:|---|---|---|
-| 10 | **CLAPS: A Load-Aware Proxy Resource Pooling System for Reducing Resource Redundancy in Large-Scale Cloud Storage** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803082) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803082) | 字节跳动联合浙江大学研发的大规模云存储接入代理（Proxy）负载感知资源池化系统 **CLAPS**。在云存储架构中，无状态或轻状态的 Proxy 层过去常按业务线独立部署并按各自最高水位预留机器，造成惊人的常态算力闲置；可一旦粗暴混部共享，突发大流量租户又会瞬间击穿邻居的 P99 尾延迟。CLAPS 给出了兼顾动态削峰填谷、多租户隔离与故障爆炸半径控制的池化调度机制，其思路对数据库网关与 Serverless 连接池同样极具参考价值。 |
-| 26 | **Analyzing and Improving Floating-Point Compression for Application Monitoring Time Series** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803097) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803097) | 可观测性厂商 Dynatrace 基于海量真实 APM（应用性能监控）监控流对浮点数无损压缩的实证剖析与改进。APM 指标流既有平稳贴近常数的利用率曲线，也有剧烈跳变的延迟毛刺和稀疏计数器，单一通用浮点压缩算法（如 Gorilla/Chimp 变体）很难通吃所有序列特征，且解压速度直接卡住高频聚合大盘的响应延迟。论文系统评测了真实分布下的算法短板，并结合轻量启发式特征选择改进了吞吐与压缩比平衡。 |
-| 29 | **LakeMem: An Elastic Disaggregated-Memory Caching Layer for Analytical Processing Systems** | [作者版 PDF](https://cighao.com/papers/lakemem.pdf) / [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803100) | 阿里云联合厦门大学面向湖仓分析引擎打造的弹性解耦内存缓存层 **LakeMem**。这篇点破了一个长期被忽视的语义不对称：分析查询吃内存主要花在两块——**跨查询跨节点高度共享的只读底表列块**，以及**单节点单算子生命周期内高频读写的私有中间状态（Hash Table 溢出、Shuffle 缓冲）**。传统远端内存缓存把所有字节一视同仁，要么为私有状态多付了全局一致性协调税，要么丢掉了底表跨节点共享复用。LakeMem 据此拆出双路径架构：**PrivateCache** 走客户端主导模型低延迟承接私有溢出，**SharedCache** 走服务端全局协调模型最大化共享表命中率，并动态再平衡两侧配额。基于 DuckDB 在 DuckLake/smallpond 上的评测显示，内存受限查询较 DRAM-SSD 混合缓存提速 2.0–5.9×。 |
+| 10 | **CLAPS: A Load-Aware Proxy Resource Pooling System for Reducing Resource Redundancy in Large-Scale Cloud Storage** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803082) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803082) | 字节跳动与浙江大学研发的大规模云存储 Proxy 负载感知资源池化系统 **CLAPS**：在多租户共享池中平衡削峰填谷、P99 尾延迟隔离与故障爆炸半径控制。（仅公开摘要） |
+| 26 | **Analyzing and Improving Floating-Point Compression for Application Monitoring Time Series** | [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803097) / [ACM DOI](https://dl.acm.org/doi/abs/10.1145/3788853.3803097) | Dynatrace 基于真实 APM 监控流实证分析 Gorilla/Chimp 等无损浮点压缩的分布短板，并用轻量特征选择优化压缩比与解压吞吐平衡。（仅公开摘要） |
+| 29 | **LakeMem: An Elastic Disaggregated-Memory Caching Layer for Analytical Processing Systems** | [作者版 PDF](https://cighao.com/papers/lakemem.pdf) / [ACM PDF](https://dl.acm.org/doi/pdf/10.1145/3788853.3803100) | 阿里云与厦门大学研发的弹性解耦内存缓存层 **LakeMem**：区分跨节点共享只读底表块与单算子私有中间态（Hash 溢出/Shuffle），拆出服务端协调的 **SharedCache** 与客户端主导的 **PrivateCache** 双路径并动态再平衡配额，在 DuckDB + DuckLake/smallpond 内存受限场景下较 DRAM-SSD 混合缓存提速 2.0–5.9×。 |
+
+---
+
+## 八、四篇公开全文的机制深潜：工业界怎样把“系统税”压下去？
+
+目录之外，真正能带回工程实践的是具体机制。从公开全文最扎实的 4 篇论文里，可以看到同一个核心动作——**把上层语义下沉一层，换掉昂贵的盲目通用机制**：
+
+1. **CloudJump III（语义分层缓存）**：OS 块层只看 LRU 访问频次，经常把刚刚顺序全表扫完的冷叶页留进本地 NVMe，却把访问频次略低但每次点查必经的 B+ 树内节点或 Undo 活跃页踢到对象存储。CloudJump III 把放置决策拉回 Buffer Manager，在页淘汰与刷盘那一刻就结合**页类型、表身份与快照生命周期**分流到 NVMe / 远程块盘 / 对象存储三层，本质上是用几十字节的内核元数据省下了一半以上的高价本地闪存。
+2. **Aurora PostgreSQL Limitless（去中心协调的横向扩展）**：经典分片 OLTP 最怕在每个跨分片事务里插一个中心协调器（TM），因为中心节点既添一跳 RTT 又成扩展瓶颈。Limitless 利用 Amazon Time Sync 硬件有界时钟发放**标量时间戳**支撑分布式 MVCC，写事务直接由参与分片之一自举担任 **Lead-Shard** 跑非阻塞 2PC——把“全局锁表与全局协调器”拆散回各分片与有界时钟里。
+3. **Cortex AISQL（把 \(O(|L|\times|R|)\) 大模型连接压成线性分类）**：假设 1 万条用户评论表 `L` 与 20 个故障类别表 `R` 做 `AI_JOIN(L.text, R.desc)`，朴素嵌套循环会触发 **20 万次** LLM 调用；Cortex AISQL 一方面通过**语义连接改写**把固定小维表塞进单次提示词转为多类分类（调用数直接降到 1 万次），另一方面叠加**自适应模型级联**，先用便宜小模型过滤高置信度样本，仅把灰区交给旗舰模型，把单查询成本压回企业可承受区间（更多语义算子优化推演可对照[《SQL 与大模型融合内核设计》]({{< relref "2026-11-22-sql-llm-operator-fusion-and-seven-stage-ai-data-pipeline.md" >}})）。
+4. **LakeMem（共享只读 vs 私有溢出双路径解耦内存）**：分析引擎一旦把远端内存池当成统一 KV 使用，私有 Hash Table 溢出页也会被迫走全局目录查找与一致性协议，凭空多交一笔元数据税。LakeMem 直接把一块远端内存池切出 **PrivateCache（客户端直连、零全局目录、算子完结即整块回收）** 与 **SharedCache（服务端统一元数据、跨节点复用热 Parquet 列块）**，并按负载动态漂移水位边界，精准治住了“一刀切解耦”的性能内耗。
 
 ---
 

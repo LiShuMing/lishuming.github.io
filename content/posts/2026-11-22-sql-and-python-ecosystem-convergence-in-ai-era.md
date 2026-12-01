@@ -23,9 +23,12 @@ draft: false
 toc: true
 ---
 
-过去十年，数据基础设施领域一直存在一条横亘在工程团队中间的“楚河汉界”：一边是以 **SQL** 为核心的数仓与湖仓世界，手握 PB 级分布式存储、代价优化器（CBO）与企业级权限治理；另一边是以 **Python** 为核心的科学计算与机器学习世界，坐拥 Pandas、NumPy、Scikit-learn 乃至今天的 PyTorch、Hugging Face 与 vLLM。
+把一段在笔记本上跑得飞快的 Pandas 脚本搬上 5 亿行的分布式数仓表，往往会在两行再普通不过的代码上当场撞墙：
 
-很长一段时间里，工业界习惯用“**SQL 管数仓，Pandas + Spark 管算法与复杂加工**”的拼装方案维持平衡。但随着 **AI 大模型（LLM）与多模态数据**的爆发，这套平衡被彻底打破了——**整个现代 AI 生态几乎 100% 生长在 Python 之上，而海量高价值企业数据与非结构化资产依然沉淀在云数仓与对象存储里**。如何让 SQL 引擎从底层兼容、吸收甚至原生驾驭 Python 生态，已经从过去“方便数据科学家写代码”的锦上添花，演变成了决定云数仓与计算引擎生死的核心命题。
+- **第一行是 `df1["a"] = df2["b"]`**：在单机内存里，这不过是两个定长数组按行下标 `0, 1, 2, ...` 一对一拷贝，耗时不到 1 毫秒；可一旦放进分布式计算引擎，两张表的行分布在几十个无序分区里，为了模拟 Pandas 的隐式行序，引擎不得不先生成全局序号再触发一次全表 **Outer Join Shuffle**，耗时瞬间暴涨上百倍。
+- **第二行是写一个 Python UDF 解码对象存储里的 5 MB 合同 PDF 或高清图片再喂给模型**：压缩文件在内存里解成原始张量瞬间膨胀到 100 MB，数据先在 JVM 与 Python 进程间反复拷贝序列化，随即把 Executor 内存打爆（OOM），昂贵的 GPU 却在下游长时间空等。
+
+这两道撞墙背后，藏着数据基础设施长达十年的结构性分裂：一边是以 **SQL** 为核心的数仓与湖仓世界，手握 PB 级分布式存储、代价优化器（CBO）与企业级权限治理；另一边是以 **Python** 为核心的科学计算与 AI 世界，坐拥 Pandas、NumPy、PyTorch、Hugging Face 与 vLLM。过去十年业界靠“SQL 管数仓，Pandas + Spark 管算法”的拼装方案勉强维持平衡；随着 **AI 大模型（LLM）与多模态数据**爆发，整个现代 AI 生态几乎 100% 生长在 Python 之上，而高价值企业数据依然沉淀在云数仓与对象存储里，如何从内核层打通这两套体系，已经从“方便写代码”变成了决定计算引擎生死的核心命题。
 
 ---
 
@@ -77,16 +80,18 @@ Spark 确实完成了第一代历史使命——它用 Catalyst 优化器统一�
 
 沿着这道必答题，闭源云数仓与开源社区演化出了三条截然不同的技术架构路线，各自在“SQL 性能”与“Python 自由度”之间做出了不同取舍。
 
+![SQL 与 Python 融合的三条架构路线与算子边界](/images/diagrams/ai-sql-python-convergence-boundaries.svg)
+
 ### 4.1 路线 A：纯“Python-to-SQL 编译器”路线（Snowpark pandas & BigQuery `bigframes`）
 
 这条路线的核心信念是：**“只要把 Python/Pandas 彻底翻译成原生 SQL，就能零成本继承云数仓的全部优化与治理能力。”**
 
 - **Snowflake（Snowpark Python + Snowpark pandas）**：
-  Snowflake 收购了开源分布式 Pandas 框架 **Modin** 背后的 Ponder 公司，推出 **Snowpark pandas**（`import snowflake.snowpark.modin.plugin`）。用户写出的 Pandas 调用会被 Modin 捕获为延迟逻辑计划，最终编译为原生 **Snowflake SQL**，直接扔进 Virtual Warehouse 的 C++ 向量化引擎执行，数据零出库。只有当逻辑实在无法用 SQL 表达时，才回退到沙箱化的 Python UDF/UDTF，或交由托管容器/GPU 服务 **Snowpark Container Services（SPCS）** 执行。
+  Snowflake 收购了开源分布式 Pandas 框架 **Modin** 背后的 Ponder 公司，推出 **Snowpark pandas**（`import snowflake.snowpark.modin.plugin`）。它解决“无序 SQL 模拟有序 Pandas”的核心抓手，是在逻辑编译层为每张表维护隐藏的**行位置列（Row Position Column）**与索引映射：用户写下的 `sort_values`、`iloc`、列切片与 `groupby` 先被 Modin 捕获为延迟查询编译器树，再翻译为带 `ROW_NUMBER()` 窗口函数或临时定位表的原生 **Snowflake SQL**，直接扔进 Virtual Warehouse 的 C++ 向量化引擎执行，数据零出库。只有遇到 `apply` 自定义函数或重度第三方 C/GPU 依赖时，才回退到沙箱化的 Python UDF/UDTF，或交由托管容器/GPU 服务 **Snowpark Container Services（SPCS）** 执行。
 - **Google BigQuery（BigQuery DataFrames / `bigframes`）**：
-  Google 开源的 `bigframes` 走了完全同构的设计：`bigframes.pandas` 延迟构建表达式树，求值时转译为优化后的 **BigQuery SQL** 下推给 Serverless Dremel；`bigframes.ml` 转译为 BQML；2.0+ 版本通过 Object Tables 与远程函数对接 Vertex AI（Gemini）。
+  Google 开源的 `bigframes` 走了同构的编译路径：`bigframes.pandas` 在客户端构建带显式排序语义（Ordering Mode，支持 `strict` 严格保序或 `partial` 放宽行序换取更高 SQL 优化空间）的表达式树，求值时下推为优化后的 **BigQuery SQL** 交由 Serverless Dremel 执行；`bigframes.ml` 负责转译为 BQML；2.0+ 版本通过 Object Tables 与远程函数直接联动 Vertex AI（Gemini），把非结构化推理外包给托管模型服务。
 
-**路线 A 的利弊**：在常规过滤、表连接、分组聚合上效率极高且零运维；但一旦遇到重度非关系科学计算、复杂第三方 Python C 扩展或强行序语义，强行翻译出的 SQL 会极其臃肿，回退 UDF 又会撞上序列化与沙箱限制。
+**路线 A 的利弊**：在常规过滤、表连接、分组聚合与轻量特征加工上效率极高且零运维；但它的阿喀琉斯之踵同样明确——一旦脚本高频触发 `strict` 严格行序对齐、复杂循环状态或重度第三方 C 扩展，生成的 SQL 会迅速膨胀出多层嵌套窗口排序，强行回退沙箱 UDF 又会撞上序列化、内存与外部依赖限制。
 
 ### 4.2 路线 B：关系下推 + 原生分布式 Python / 双引擎路线（Databricks & MaxCompute MaxFrame）
 
@@ -137,8 +142,8 @@ Databricks 与 Ray 社区联合推出的 **`ray.util.spark`（`setup_ray_cluster
 ### 4.3 路线 C：开源独立引擎的代际更替（Dask / Modin / Mars → Ray Data & Daft）
 
 开源社区同样走过了一条从“分布式 Pandas”向“AI-Native 多模态引擎”的清晰转向：
-- **第一代开源方案（Dask、Modin、Mars / Xorbits、Ibis）**：主要致力于把单机 Pandas/NumPy 扩展到多核或多机集群（其中 **Ibis** 专注跨引擎 SQL 下推，类似开源版 Snowpark/bigframes）。
-- **新一代 AI-Native 引擎（Ray Data & Daft）**：专为开放湖仓（S3 / OSS + Parquet / Lance）上的大模型预训练清洗与多模态批推理而生。**Ray Data** 依托 Actor 池实现高吞吐 CPU 解码与 GPU 推理流水线重叠；**Daft** 基于 Rust 向量化内核与 **Swordfish/Flotilla 流式背压引擎**，把图片、视频、URL 当作一等数据类型，精准遏制多模态解码时的 20× 内存膨胀 OOM。
+- **第一代开源方案（Dask、Modin、Mars / Xorbits、Ibis）**：主要致力于把单机 Pandas/NumPy 扩展到多核或多机集群（其中 **Ibis** 专注跨引擎 SQL 下推，定位类似开源版 Snowpark/bigframes），但面对非结构化二进制解码和异构 GPU 推理流水线时缺少原生背压与多模态类型系统。
+- **新一代 AI-Native 引擎（Ray Data & Daft）**：专为开放湖仓（S3 / OSS + Parquet / Lance）上的大模型预训练清洗与多模态批推理而生。**Ray Data** 依托常驻 Actor 池实现高吞吐 CPU 解码与 GPU 推理流水线重叠；**Daft** 则把关系代数优化器下沉到 Rust 原生内核，将图片、视频、URL 和张量设为 Arrow 一等类型，并通过 **Swordfish 本地流式背压引擎 + Flotilla 分布式调度器**按内存水位动态限制上游拉取与解码速率，正面堵死前文提到的“5 MB 压缩文件解码膨胀到 100 MB 触发 OOM”顽疾（关于 Ray、Ray Data 与 Daft 的底层源码对比，可进一步阅读[《从 Ray 到 Daft：AI 多模态数据引擎的架构演进与技术横评》]({{< relref "2026-11-20-ray-to-daft-multimodal-engine-evolution.md" >}})）。
 
 ### 4.4 业界主流融合方案全景对比
 
@@ -208,7 +213,8 @@ result_df.execute()
 
 ---
 
-> **参考与公开资料说明**
+> **延伸阅读与参考基线**
+> - **站内关联阅读**：本篇聚焦 **SQL 与 Python 生态的融合路线横评**；若想深入离线 AI Functions 选型与多模态管线工程落地，可看[《AI Functions 与大模型离线数据管线演进》]({{< relref "2026-11-20-ai-functions-and-llm-data-pipelines.md" >}})；若想深入融合内核层的语义代价优化与四池异步执行架构，可看[《SQL 与大模型融合内核设计》]({{< relref "2026-11-22-sql-llm-operator-fusion-and-seven-stage-ai-data-pipeline.md" >}})。
 > - **Spark 与 Databricks 公开资料**：Apache Spark 官方文档（Pandas API on Spark、Spark Connect、Arrow Pandas UDF）与 Databricks *Photon*、*Ray on Spark* 及 `ai_query` 技术文档。
 > - **Snowflake 与 BigQuery 公开资料**：Snowflake 官方文档（Snowpark Python、Snowpark pandas / Modin、Snowpark Container Services、Cortex AI）；Google Cloud 官方文档（BigQuery DataFrames `bigframes`、Object Tables 与 Vertex AI 集成）。
 > - **阿里云 MaxCompute MaxFrame 公开资料**：阿里云官方帮助中心 *MaxCompute MaxFrame 分布式 AI 计算框架* 文档（`MCSQL`/`DPE` 引擎路由、`apply_chunk`、`with_running_options` 与弹性内存、MaxFrame AI Functions `llm.generate` 及 Object Table 文档）；开源客户端仓库 [aliyun/alibabacloud-odps-maxframe-client](https://github.com/aliyun/alibabacloud-odps-maxframe-client)。

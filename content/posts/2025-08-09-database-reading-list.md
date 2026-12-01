@@ -6,9 +6,12 @@ categories:
 tags:
   - 数据库
   - 论文
-description: ""
+description: "按主题整理的数据库核心论文与学者索引清单，覆盖优化器、执行引擎、存储、流计算与分布式共识，并与站内 10 篇经典论文逐篇源码精读系列交叉索引。"
 draft: false
+toc: true
 ---
+
+> **阅读导航**：本文是按方向长期维护的**论文目录与学者索引**。如果你希望直接阅读带公式推导、反例剖析与原始 PDF 页码定位的深度精读，请移步[《数据库经典论文精读总纲（67 篇 · 10 篇专题长文）》]({{< relref "2026-10-22-database-papers-source-reading.md" >}})；如果想了解近年云原生、Lakehouse 与自适应执行前沿论文，请看[《数据库经典与前沿论文导读》]({{< relref "2026-08-23-database-paper-reading-notes.md" >}})。
 
 ## 最新关注（Cloud Storage & Recent）
 
@@ -30,8 +33,9 @@ draft: false
 |------|------|------|
 | **Thomas Neumann** | [Google Scholar](https://scholar.google.com/citations?view_op=list_works&hl=en&hl=en&user=xSDfDpsAAAAJ) | 德国人，Hyper（内存OLTP/OLAP数据库）主要作者，Join Reorder专家 |
 | **Goetz Graefe** | [DBLP](https://dblp.org/pid/g/GoetzGraefe.html) | SQL Server优化器大拿，目前在Google，Optimizer领域很多文章，Mr. BTree；[SIGMOD采访](https://sigmodrecord.org/publications/sigmodRecord/2009/pdfs/05_Profiles_Graefe.pdf) |
-| **Benoit Dageville** | [DBLP](https://dblp.org/pid/59/847.html) | Oracle大拿，Snowflake创始人 |
-| **Marcin Zukowski** | [DBLP](https://dblp.org/pid/48/1954.html) | 女，优化器，IBM研究院；System R系统 |
+| **Benoit Dageville** | [DBLP](https://dblp.org/pid/59/847.html) | Oracle 查询优化与并行执行资深架构师，Snowflake 联合创始人 |
+| **Marcin Zukowski** | [DBLP](https://dblp.org/pid/48/1954.html) | MonetDB/X100（向量化执行）与 VectorWise 核心作者，Snowflake 联合创始人 |
+| **Patricia Selinger** | [DBLP](https://dblp.org/pid/s/PatriciaGSelinger.html) | IBM 研究院 Fellow，System R 基于代价查询优化器奠基人（1979 经典论文一作） |
 | **Mohamed Soliman** | [DBLP](https://dblp.org/pid/07/1330.html) | Orca论文作者，之前在Pivotal工作，目前在Apple |
 | **Maximilian Schüle** | [DBLP](https://dblp.org/pid/15/10872.html) | 德国博士生，Hyrise项目，现在在Snowflake |
 | **阿里云-遥凌** | [阿里云](https://developer.aliyun.com/profile/expert/jipp3rk57eobi/article_1) | 阿里云数据库专家 |
@@ -150,7 +154,7 @@ draft: false
 
 - [Access paths in the "Abe" statistical query facility](https://dl.acm.org/doi/pdf/10.1145/582353.582382) (1982) - Klug, Anthony
 - [Extending the Algebraic Framework of Query Processing to Handle Outerjoins](https://github.com/lonng/db-papers/blob/main/papers/join-order/extending-the-algebraic-framework-of-query-processing-to-handle-outerjoins.pdf) (1984) - Rosenthal, A., and D. Reiner
-- [Analysis of Two Existing and One New Dynamic Programming Algorithm for the Generation of Optimal Bushy Join Trees without Cross Products](https://www.researchgate.net/profile/Thomas_Neumann2/publication/47861835_Analysis_of_Two_Existing_and_One_New_Dynamic_Programming_Algorithm_for_the_Generation_of_Optimal_Bushy_Join_Trees_without_Cross_Products/links/0912f506d90ad19031000000.pdff) (2006) - Moerkotte, Guido, and Thomas Neumann
+- [Analysis of Two Existing and One New Dynamic Programming Algorithm for the Generation of Optimal Bushy Join Trees without Cross Products](https://www.researchgate.net/profile/Thomas_Neumann2/publication/47861835_Analysis_of_Two_Existing_and_One_New_Dynamic_Programming_Algorithm_for_the_Generation_of_Optimal_Bushy_Join_Trees_without_Cross_Products/links/0912f506d90ad19031000000.pdf) (2006) - Moerkotte, Guido, and Thomas Neumann
 - [Dynamic programming strikes back](https://dl.acm.org/doi/pdf/10.1145/1376616.1376672) (2008) - Moerkotte, Guido, and Thomas Neumann
 - [On the Correct and Complete Enumeration of the Core Search Space](https://dl.acm.org/doi/pdf/10.1145/2463676.2465314) (2013) - Moerkotte, Guido, Pit Fender, and Marius Eich
 - [How Good Are Query Optimizers, Really?](https://dl.acm.org/doi/pdf/10.14778/2850583.2850594) (2015) - Leis, Viktor, et al. ⭐ 必读
@@ -185,7 +189,7 @@ draft: false
 - [Looking Ahead Makes Query Plans Robust](https://dl.acm.org/doi/pdf/10.14778/3090163.3090167) (2017) - Zhu, Jianqiao, et al.
 - [Everything You Always Wanted to Know About Compiled and Vectorized Queries But Were Afraid to Ask](https://dl.acm.org/doi/pdf/10.14778/3275366.3284966) (2018) - Kersten, Timo, et al. ⭐ 必读
 - [SuRF: Practical Range Query Filtering with Fast Succinct Tries](https://dl.acm.org/doi/pdf/10.1145/3183713.3196931) (2018) - Zhang, Huanchen, et al.
-- [Adaptive Execution of Compiled Queries](https://15721.courses.cs.cmu.edu/spring2019/papers/19-compilation/kohn-icde2018.pdff) (2018) - Kohn, André, et al.
+- [Adaptive Execution of Compiled Queries](https://15721.courses.cs.cmu.edu/spring2019/papers/19-compilation/kohn-icde2018.pdf) (2018) - Kohn, André, et al.
 
 ### MPP Optimizations
 
@@ -349,7 +353,7 @@ draft: false
 
 ## Benchmark
 
-- [TPC-H Analyzed: Hidden Messages and Lessons Learned from an Influential Benchmark](https://www.researchgate.net/profile/Peter-Boncz/publication/291257517_TPC-H_Analyzed_Hidden_Messages_and_Lessons_Learned_from_an_Influential_Benchmark/links/5852dbf708ae95fd8e1d749b/TPC-H-Analyzed-Hidden-Messages-and-Lessons-Learned-from-an-Influential-Benchmark.pdff) (2013) - Boncz, Peter, Thomas Neumann, and Orri Erling
+- [TPC-H Analyzed: Hidden Messages and Lessons Learned from an Influential Benchmark](https://www.researchgate.net/profile/Peter-Boncz/publication/291257517_TPC-H_Analyzed_Hidden_Messages_and_Lessons_Learned_from_an_Influential_Benchmark/links/5852dbf708ae95fd8e1d749b/TPC-H-Analyzed-Hidden-Messages-and-Lessons-Learned-from-an-Influential-Benchmark.pdf) (2013) - Boncz, Peter, Thomas Neumann, and Orri Erling
 - [Quantifying TPCH Choke Points and Their Optimizations](https://dl.acm.org/doi/pdf/10.14778/3389133.3389138) (2020) - Dreseler, Markus, et al.
 
 ---
@@ -358,7 +362,7 @@ draft: false
 
 ### Workload
 
-- [TPC-H Analyzed: Hidden Messages and Lessons Learned from an Influential Benchmark](https://www.researchgate.net/profile/Peter-Boncz/publication/291257517_TPC-H_Analyzed_Hidden_Messages_and_Lessons_Learned_from_an_Influential_Benchmark/links/5852dbf708ae95fd8e1d749b/TPC-H-Analyzed-Hidden-Messages-and-Lessons-Learned-from-an-Influential-Benchmark.pdff) (2013) - Boncz, Peter, et al.
+- [TPC-H Analyzed: Hidden Messages and Lessons Learned from an Influential Benchmark](https://www.researchgate.net/profile/Peter-Boncz/publication/291257517_TPC-H_Analyzed_Hidden_Messages_and_Lessons_Learned_from_an_Influential_Benchmark/links/5852dbf708ae95fd8e1d749b/TPC-H-Analyzed-Hidden-Messages-and-Lessons-Learned-from-an-Influential-Benchmark.pdf) (2013) - Boncz, Peter, et al.
 - [Quantifying TPCH Choke Points and Their Optimizations](https://dl.acm.org/doi/pdf/10.14778/3389133.3389138) (2020) - Dreseler, Markus, et al.
 
 ### Network
@@ -446,10 +450,9 @@ draft: false
 - [CMU 15-721 Database Systems Reading List (Spring 2016)](http://15721.courses.cs.cmu.edu/spring2016/schedule.html)
 
 
-# Readings in Stream Processing
+## Readings in Stream Processing
 
-- https://github.com/xerial/streamdb-readings/blob/master/README.md
-- [streamdb-readings](https://prod-files-secure.s3.us-west-2.amazonaws.com/1cd5f27a-1dba-488c-85f1-dbeaf7ae25bf/d4af7ee5-e51c-499b-8d8d-d9d174fc3c18/streamdb-readings)
+- 原始索引：[xerial/streamdb-readings](https://github.com/xerial/streamdb-readings/blob/master/README.md)
 
 
 A list of essential articles to understand stream processing, including continuously querying and maintaining time-series data.
@@ -579,17 +582,9 @@ Real-time stream processing usually means ultra-low latency applications to sati
 - List of projects related to stream-processing: https://github.com/manuzhang/awesome-streaming
 
 
-大概用了9个月的时间，研读了优化器、执行器经典论文，论文主要来源于[梁辰：优化器论文列表](https://zhuanlan.zhihu.com/p/363997416)和[https://15721.courses.cs.cmu.edu](https://link.zhihu.com/?target=https%3A//15721.courses.cs.cmu.edu/spring2018/schedule.html%23warning)，辅助性来自一些国外明显的topic。研读期间，学习了[梁辰](https://www.zhihu.com/people/yaoling-lc)、[https://](https://link.zhihu.com/?target=https%3A//loopjump.com/)loopjump.com/对优化器、执行器的论文解读，收益很大。
+## 优化器与执行器经典论文导读摘录（按数据库体系归类）
 
-## **简介**
-
-大概用了9个月的时间，研读了优化器、执行器经典论文，论文主要来源于[梁辰：优化器论文列表](https://zhuanlan.zhihu.com/p/363997416)和[https://15721.courses.cs.cmu.edu](https://link.zhihu.com/?target=https%3A//15721.courses.cs.cmu.edu/spring2018/schedule.html%23warning)，辅助性来自一些国外明显的topic。研读期间，学习了
-
-[梁辰](https://www.zhihu.com/people/yaoling-lc)、[https://](https://link.zhihu.com/?target=https%3A//loopjump.com/)loopjump.com/对优化器、执行器的论文解读，收益很大。
-
-同时，在研读论文过程中，收集整理了论文的发表单位，以及论文的落地产品。个人理解，论文更多的是体现出一个idea以及这个idea的实现思路，如果想融汇贯通、运用自如，还是需要进一步研究分析相关的开源数据库源码、闭源数据库的功能特性。
-
-由于个人能力有限，对论文的解读、按数据库进行整理的内容可能存在一定偏差或错误，期待能够和感兴趣的同学学习交流、共同进步。
+> 以下按系统整理的阅读摘录主要整理自公开中文社区对优化器与执行器经典论文的导读笔记（参考来源包括[梁辰：优化器论文列表](https://zhuanlan.zhihu.com/p/363997416)、[CMU 15-721 课程表](https://15721.courses.cs.cmu.edu/spring2018/schedule.html)以及 [loopjump.com](https://loopjump.com/) 的论文解读），便于按数据库产品快速回查对应文献与中文解读。
 
 ## **Oracle**
 
@@ -626,7 +621,7 @@ paper从优化器、执行器两方面提出了子查询优化的方法：
 - 优化器：子查询优化方法，包括子查询合并、基于窗口函数的子查询删除、在groupby查询中删除view，目标是删除冗余子查询块，并将子查询转换为更容易优化的形式。
 - 执行器：提出了一种并行执行技术，具有普遍适用性和可扩展性，并可以同经历了某些transform的查询共同使用
 
-另外，paper针对antijoin处理null值的问题，提出了一个anntijoin算子的变种Null-Aware Antijoin，用于优化包含可能为null的column的子查询。
+另外，paper针对antijoin处理null值的问题，提出了一个antijoin算子的变种Null-Aware Antijoin，用于优化包含可能为null的column的子查询。
 
 [[SIGMOD 2015]Rethinking SIMD Vectorization for In-Memory Databases--学习笔记](https://zhuanlan.zhihu.com/p/640818697)
 
@@ -803,13 +798,13 @@ ANSI SQL关系模型中已经包括函数依赖分析，但函数依赖分析具
 
 在开始做CBO之前，优化器会top-down的遍历QGM，针对不同算子可能的有序性需求（join/group by/distinct/order by），建立算子的interesting order，这个过程称为对QGM的**order scan**。
 
-### **（5）优化器框架**
+### **（6）优化器框架**
 
 [[IEEE Data engineering Bulletin 1995] The Cascades Framework for Query Optimization论文阅读](https://zhuanlan.zhihu.com/p/590793684)，CRDB采用了Cascade架构。
 
 [[SIGMOD 2014] Orca: A Modular Query Optimizer Architecture for Big Data 论文阅读](https://zhuanlan.zhihu.com/p/590795795)，Cascade架构实现类似ORCA。
 
-### **（6）SQL System**
+### **（7）SQL System**
 
 [[SIGMOD 2017]Spanner Becoming a SQL System--学习笔记](https://zhuanlan.zhihu.com/p/625805991)
 
@@ -817,7 +812,7 @@ Spanner是一个面向全球的分布式DBMS，为谷歌数百项关键服务提
 
 目前，两个著名的分布式NewSQL数据库tidb和cockroach，就是inspire by Spanner 和 F1。
 
-### **（7）向量化执行引擎**
+### **（8）向量化执行引擎**
 
 CRDB向量化执行引擎inspire by MonetDB-X100，但未使用SIMD。
 
@@ -852,8 +847,8 @@ DPCCP算法与DPsize和DPsub算法相比优势在于能够高效获取csg-cmp-pa
 
 DPCCP算法存在如下两个缺陷，使其不能直接应用于数据库实践中，可以理解为是一种学术性的创新。
 
-1. 1. 仅能处理inner join，不支持full join，left join，right join，semi join，anti join等
-2. 2. 仅能处理简单的join谓词，即join的left input或right input仅包含1个base table，无法处理这种join两个是多个base tables的复杂join谓词，t1.a = t2.b + t3.d
+1. 仅能处理inner join，不支持full join，left join，right join，semi join，anti join等
+2. 仅能处理简单的join谓词，即join的left input或right input仅包含1个base table，无法处理这种join两个是多个base tables的复杂join谓词，t1.a = t2.b + t3.d
 
 本文是DPCCP算法的延续，开发了一种新的算法DPhyp，能够保留DPCCP在寻找csg-cmp-pairs方面的优势，并解决DPCCP的2个缺陷。
 
@@ -873,7 +868,7 @@ MySQL 8.0中已经实现了DPhyp算法。CockroachDB采用了DPSube算法查找b
 
 [[VLDB 2011]Efficiently Compiling Efficient Query Plans for Modern Hardware --学习笔记](https://zhuanlan.zhihu.com/p/623906536)
 
-这篇Paper的作者是著名的Thomas Neumann，慕尼黑工业大学（TMU）的数据库研究组组长，HyPer数据库的初始人之一。论文讲述了如何在执行器中，编译执行查询计划，CodeGen概念就是出自这篇论文。如果对PostgreSQL、Opengauss等数据库的JIT技术感兴趣的话，推荐阅读原文。
+这篇Paper的作者是著名的Thomas Neumann，慕尼黑工业大学（TUM）的数据库研究组组长，HyPer数据库的创始人之一。论文讲述了如何在执行器中，编译执行查询计划，CodeGen概念就是出自这篇论文。如果对PostgreSQL、Opengauss等数据库的JIT技术感兴趣的话，推荐阅读原文。
 
 论文认为，随着内存硬件的进步，查询性能越来越取决于查询处理本身的原始CPU成本。经典的火山迭代器模型虽然技术非常简单和灵活，但由于缺乏局部性（locality）和频繁的指令错误预测，在现代cpu上的性能较差。过去已经提出了一些技术，如面向批处理的处理或向量化tuples处理策略来改善这种情况，但即使是这些技术也经常被hand-written计划执行。
 
@@ -896,15 +891,15 @@ Calcite框架组成如下：
 
 Calcite框架具有灵活性、可嵌入性、可扩展性等特点，因此，对于涉及多源异构类型的大数据框架来说，很具吸引力。Apache Calcite项目非常活跃，持续支持新型数据源、查询语言、查询处理以及查询优化方法。
 
-[[ICDE 1993] The Volcano Optimiz](https://zhuanlan.zhihu.com/p/590785118)er Generator- Extensibility and Efficient Search （Calcite优化器架构）
+[[ICDE 1993] The Volcano Optimizer Generator - Extensibility and Efficient Search](https://zhuanlan.zhihu.com/p/590785118)（Calcite优化器架构）
 
-Volcano模型旨在解决扩展和性能问题。EXODUS是同一个作者在Volcano的一个优化器设计的版本，EXODUS虽然已经证明了优化器生成器范式的可行性和有效性，但很难构建高效的、满足生产环境质量的优化器。Volcano也是在EXODUS的基础之上优化而来。Volvano在EXODUS上面的做的一些优化： 前者(EXODUS)没有区分逻辑表达式和物理表达式，也没有物理Properties的概念，没有一个通用的Cost函数等等。Volcano优化器要满足如下目标：
+Volcano模型旨在解决扩展和性能问题。EXODUS是同一个作者在Volcano之前的一个优化器设计版本，EXODUS虽然已经证明了优化器生成器范式的可行性和有效性，但很难构建高效的、满足生产环境质量的优化器。Volcano是在EXODUS的基础之上优化而来：前者（EXODUS）没有区分逻辑表达式和物理表达式，也没有物理Properties的概念，没有一个通用的Cost函数等。Volcano优化器要满足如下目标：
 
-1. 1. 这个新的优化器生成器必须能够使用Volcano Executor，也可以在其他项目中作为独立的工具
-2. 2. 必须更加高效，比较低的时间消耗和内存消耗
-3. 3. 必须提供有效的，高效的，和可扩展的物理属性支持，如sort order、compression
-4. 4. 必须允许使用启发式和数据模型语义来指导搜索并删除搜索空间中无用的部分（剪枝）
-5. 5. 它必须支持灵活的代价模型，对于查询中的子项能够产生动态查询计划
+1. 这个新的优化器生成器必须能够使用Volcano Executor，也可以在其他项目中作为独立的工具
+2. 必须更加高效，比较低的时间消耗和内存消耗
+3. 必须提供有效的、高效的和可扩展的物理属性支持，如sort order、compression
+4. 必须允许使用启发式和数据模型语义来指导搜索并删除搜索空间中无用的部分（剪枝）
+5. 它必须支持灵活的代价模型，对于查询中的子项能够产生动态查询计划
 
 ## **GreenPlum**
 

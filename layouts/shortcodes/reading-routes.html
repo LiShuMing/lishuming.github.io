@@ -1,5 +1,8 @@
+<div class="reading-routes-list">
 {{ range hugo.Data.reading_routes }}
+  {{ $sep := cond (default false .ordered) " → " " · " }}
   <h3>{{ .question }}</h3>
   <p>{{ .guide }}</p>
-  <p>{{ range $i, $article := .articles }}{{ if $i }} · {{ end }}<a href="{{ relref $.Page $article.path }}">{{ $article.title }}</a>{{ end }}</p>
+  <p>{{ range $i, $article := .articles }}{{ if $i }}{{ $sep }}{{ end }}<a href="{{ relref $.Page $article.path }}">{{ $article.title }}</a>{{ end }}</p>
 {{ end }}
+</div>

@@ -170,9 +170,9 @@ JOIN [SHUFFLE] dim_campaigns r
 立刻会出现两个完全不同、却经常在讨论中被混为一谈的技术难题：
 
 #### 难题 A：多列分区路由的全局 RF（Multi-Column Partitioned Global RF）
-在 Shuffle Join 中，右表 `dim_campaigns` 按 `hash(campaign_id, event_date) % N` 被打散到了 $N$ 个并发 Build 实例上。
-- 如果 Merge Node 把这 $N$ 个实例的 Bloom Filter 强行按位或（OR）合并成**一个**全局大 Bloom Filter，不仅装载率暴涨导致假阳性率飙升，而且单个大过滤器的尺寸很容易突破 L3 Cache，探测性能断崖下跌。
-- 因此 StarRocks 等现代 MPP 引擎采用**多分区过滤器（Multi-Partitioned Runtime Filter）**：Merge Node 不把 $N$ 个子过滤器混为一谈，而是按顺序拼接成一个数组 `_hash_partition_bf[0 .. N-1]`（每个子块是一个独立紧凑的 `SimdBlockFilter`），广播给所有 Scan 节点。
+在 Shuffle Join 中，右表 `dim_campaigns` 按 `hash(campaign_id, event_date) % N` 被打散到了 \(N\) 个并发 Build 实例上。
+- 如果 Merge Node 把这 \(N\) 个实例的 Bloom Filter 强行按位或（OR）合并成**一个**全局大 Bloom Filter，不仅装载率暴涨导致假阳性率飙升，而且单个大过滤器的尺寸很容易突破 L3 Cache，探测性能断崖下跌。
+- 因此 StarRocks 等现代 MPP 引擎采用**多分区过滤器（Multi-Partitioned Runtime Filter）**：Merge Node 不把 \(N\) 个子过滤器混为一谈，而是按顺序拼接成一个数组 `_hash_partition_bf[0 .. N-1]`（每个子块是一个独立紧凑的 `SimdBlockFilter`），广播给所有 Scan 节点。
 - **关键转折就在这里**：当 Scan 节点拿到这个分桶数组，准备在进入 `ExchangeNode` 之前提前过滤事实表行时，它怎么知道当前这一行应该去查第几个桶 `_hash_partition_bf[bucket_idx]`？
   - 如果连接键只有单列 `campaign_id`，`bucket_idx = hash(l.campaign_id) % N`，一列就够；
   - 可一旦分区键是双列 `(campaign_id, event_date)`，**Scan 节点必须同时取出 `l.campaign_id` 和 `l.event_date` 计算联合哈希 `hash(l.campaign_id, l.event_date) % N`，才能定位到正确的 `bucket_idx`**，然后再拿 `l.campaign_id` 去探查 `_hash_partition_bf[bucket_idx]`！只要缺失任何一个分区列，算出来的桶号就全错，必然导致**漏掉本该匹配的结果行（静默数据错误）**！
@@ -243,9 +243,9 @@ $$\text{SUM}(A \cup B) = \text{SUM}(A) + \text{SUM}(B)$$
 
 $$|A \cup B| = |A| + |B| - |A \cap B| \neq |A| + |B|$$
 
-除非每个节点保留完整的去重集合 $A$ 并把整个集合发过网络求并集（在千万/亿级基数下网络和内存立刻爆炸），否则执行引擎**必须在某个物理节点上把所有相同 `(g, d)` 的记录强制汇聚到一起完成去重，之后才能转变成可加的 `COUNT` / `SUM`**。
+除非每个节点保留完整的去重集合 \(A\) 并把整个集合发过网络求并集（在千万/亿级基数下网络和内存立刻爆炸），否则执行引擎**必须在某个物理节点上把所有相同 `(g, d)` 的记录强制汇聚到一起完成去重，之后才能转变成可加的 `COUNT` / `SUM`**。
 
-围绕“什么时候汇聚、按什么键汇聚、汇聚时热点炸了怎么办、同时有 $k$ 个不同列要去重怎么办”，工业界演化出了一整套精密的物理拓扑谱系。
+围绕“什么时候汇聚、按什么键汇聚、汇聚时热点炸了怎么办、同时有 \(k\) 个不同列要去重怎么办”，工业界演化出了一整套精密的物理拓扑谱系。
 
 ![分布式精确 COUNT(DISTINCT) 执行拓扑谱系：3/4 阶段、倾斜打散与多列 Distinct 路线对决](/images/diagrams/exec-exact-count-distinct-topology-spectrum.svg)
 
@@ -279,16 +279,16 @@ $$|A \cup B| = |A| + |B| - |A \cap B| \neq |A| + |B|$$
 为此，主流引擎发展出了四条截然不同的解题路线，各有清晰的适用边界：
 
 1. **路线一：`Expand / Repeat` 行展开法（Apache Spark / Hologres / Hive 经典路径）**
-   把每条输入行复制 $k$ 份，并附带一个虚拟列 `gid ∈ {0, 1, ..., k-1}`：第 0 份保留 `(g, a, NULL, gid=0)`，第 1 份保留 `(g, NULL, b, gid=1)`……如此一来，$k$ 个 Distinct 统一退化成了单列 `(g, val, gid)` 的普通去重，一套 3/4 阶段聚合就能一次算完。
+   把每条输入行复制 \(k\) 份，并附带一个虚拟列 `gid ∈ {0, 1, ..., k-1}`：第 0 份保留 `(g, a, NULL, gid=0)`，第 1 份保留 `(g, NULL, b, gid=1)`……如此一来，\(k\) 个 Distinct 统一退化成了单列 `(g, val, gid)` 的普通去重，一套 3/4 阶段聚合就能一次算完。
    - **优点**：只扫一次基表，计划结构统一，天然复用所有单列抗倾斜机制。
-   - **死穴**：在 30 TB 级大表上，$k$ 个 Distinct 意味着 Local Agg 输入与网络 Shuffle 量**线性放大 $k$ 倍**。当 $k \ge 4$ 且基数高导致 Local 预去重收敛率低时，网络带宽和堆内存会呈指数级恶化。
+   - **死穴**：在 30 TB 级大表上，\(k\) 个 Distinct 意味着 Local Agg 输入与网络 Shuffle 量**线性放大 \(k\) 倍**。当 \(k \ge 4\) 且基数高导致 Local 预去重收敛率低时，网络带宽和堆内存会呈指数级恶化。
 2. **路线二：专用 `MULTI_DISTINCT_COUNT` 算子（StarRocks `MultiDistinctByMultiFuncRewriter` / Apache Doris）**
    不复制任何输入行，直接把 `COUNT(DISTINCT a), COUNT(DISTINCT b)` 改写为专用聚合函数 `multi_distinct_count(a), multi_distinct_count(b)`。每个分组 `g` 的聚合状态内部维护各自的紧凑 `HashSet`（`phmap::flat_hash_set`），局部算完后序列化该 `HashSet` 发送到按 `g` 分区的 Global 节点做集合合并。
-   - **优点**：完全消灭 $k$ 倍行膨胀；在单 Tablet（无 Shuffle）或 `g` 基数高、每组内 Distinct 元素很少（例如按订单/店铺分组）时极快。
+   - **优点**：完全消灭 \(k\) 倍行膨胀；在单 Tablet（无 Shuffle）或 `g` 基数高、每组内 Distinct 元素很少（例如按订单/店铺分组）时极快。
    - **死穴**：如果全局无 `GROUP BY` 或 `g` 极度倾斜，所有节点的 `HashSet` 都会被序列化并汇入单点节点合并，极易 OOM；且难以直接支持多参数 `COUNT(DISTINCT a, b)`。
 3. **路线三：CTE 共享扫描 + 拆分支独立聚合 + Join 合流（StarRocks `MultiDistinctByCTERewriter` / Trino `SPLIT_TO_SUBQUERIES`）**
-   StarRocks 在 `RewriteMultiDistinctRule.java` 中给出的现代化默认答案（遇到多参数 `COUNT(DISTINCT a, b)`、带倾斜 Hint 或高开销场景时优先启用）：把基表扫描（含 Filter/Join 子树）抽成一次 `CTEProduce`，下游分叉出 $k$ 个 `CTEConsume`，每条分支只投影自己需要的那一列 `(g, a)` 或 `(g, b)`，各自独立走最优的 3/4 阶段聚合与倾斜治理，最后在顶端按 `g` 把结果 Join 拼成一行。
-   - **优点**：既不发生 $k$ 倍行膨胀，也不把多张大 `HashSet` 堆进同一个节点，且每路分支的并发度、Shuffle 策略与多参数去重互不干扰。
+   StarRocks 在 `RewriteMultiDistinctRule.java` 中给出的现代化默认答案（遇到多参数 `COUNT(DISTINCT a, b)`、带倾斜 Hint 或高开销场景时优先启用）：把基表扫描（含 Filter/Join 子树）抽成一次 `CTEProduce`，下游分叉出 \(k\) 个 `CTEConsume`，每条分支只投影自己需要的那一列 `(g, a)` 或 `(g, b)`，各自独立走最优的 3/4 阶段聚合与倾斜治理，最后在顶端按 `g` 把结果 Join 拼成一行。
+   - **优点**：既不发生 \(k\) 倍行膨胀，也不把多张大 `HashSet` 堆进同一个节点，且每路分支的并发度、Shuffle 策略与多参数去重互不干扰。
    - **代价**：引入了 CTE 缓冲（内存/溢写）与末尾多路 Join 开销，因此仅当基表子计划开销大、或每路去重基数高到足以摊薄 CTE 物化成本时最划算。
 4. **路线四：Trino `MarkDistinct` 与 DuckDB 公共输入共享基数表**
    - **Trino** 提供了业内最灵活的策略开关 `optimizer.distinct-aggregations-strategy`（`AUTOMATIC` / `MARK_DISTINCT` / `SINGLE_STEP` / `PRE_AGGREGATE` / `SPLIT_TO_SUBQUERIES`）。其中 `MarkDistinct` 算子在流过数据时维护按 `(g, d)` 的哈希集合，只给首次出现的行打上 `is_distinct = true` 布尔标志，下游 `COUNT` 只累加标记为 `true` 的行，避免破坏同一层里其他非 Distinct 聚合（如 `SUM(x)`）的语义。
@@ -299,7 +299,7 @@ $$|A \cup B| = |A| + |B| - |A \cap B| \neq |A| + |B|$$
 当面对百亿行明细、超高基数（亿级 UV）和多维度自由上卷（Roll-up）时，纯执行引擎层面的 Shuffle 腾挪终究要向带宽和内存低头。生产级云数仓和 OLAP 引擎普遍准备了三把“降维武器”：
 
 1. **全局低基数字典编码（Global Dictionary Encoding）**：在 StarRocks / Doris 中，对高重复字符串列（如 `device_id`、`city`）维护全局有序字典，将 `VARCHAR` 映射为紧凑 `INT32`。精确 `COUNT(DISTINCT)` 在执行期直接退化为整型哈希或定长位图，内存占用缩小 5–10 倍，且无字符串哈希与解引用开销。
-2. **Roaring Bitmap 预物化与可结合合并**：把不可加的 `COUNT(DISTINCT user_id)` 提前编码成精确的 `BITMAP` 列（StarRocks/Doris 的 `BITMAP_UNION` + `BITMAP_COUNT`，Snowflake 官网强推的 `BITMAP_AGG` + `BITMAP_COUNT`）。一旦进入 Bitmap 域，去重操作重新获得了**完美的结合律与幂等律**（$\text{Bitmap}(A \cup B) = \text{Bitmap}(A) \lor \text{Bitmap}(B)$），不仅彻底消灭 3/4 阶段聚合与多列膨胀，还能直接用于物化视图的增量合并与任意维度 Roll-up（前提是 ID 可映射为连续/紧凑整型；若为稀疏 UUID 则需先走字典映射）。
+2. **Roaring Bitmap 预物化与可结合合并**：把不可加的 `COUNT(DISTINCT user_id)` 提前编码成精确的 `BITMAP` 列（StarRocks/Doris 的 `BITMAP_UNION` + `BITMAP_COUNT`，Snowflake 官网强推的 `BITMAP_AGG` + `BITMAP_COUNT`）。一旦进入 Bitmap 域，去重操作重新获得了**完美的结合律与幂等律**（\(\text{Bitmap}(A \cup B) = \text{Bitmap}(A) \lor \text{Bitmap}(B)\)），不仅彻底消灭 3/4 阶段聚合与多列膨胀，还能直接用于物化视图的增量合并与任意维度 Roll-up（前提是 ID 可映射为连续/紧凑整型；若为稀疏 UUID 则需先走字典映射）。
 3. **两级外存哈希与近似 Sketch 逃生舱**：ClickHouse 的 `uniqExact` 底层采用两级哈希表（Two-Level Hash Table），内存逼近阈值时按哈希前缀桶溢写磁盘并归并，死守单机精确性；而 BigQuery 与 Snowflake 在面对超大规模交互式 UV 统计时，都会在文档与优化建议中明确引导业务区分“财务级精确（走 Exact / Bitmap）”与“趋势级分析（走 HyperLogLog++ `APPROX_COUNT_DISTINCT`）”，用常数级（几 KB 到几十 KB）内存换取亚秒级响应和近乎零网络压力。
 
 ---
@@ -316,7 +316,7 @@ $$|A \cup B| = |A| + |B| - |A \cap B| \neq |A| + |B|$$
 | **多列 Shuffle Join 下 Scan 吐出海量行打满网络** | 全局 RF 未跨 `ExchangeNode`，或跨过后过滤率极低 | 启用**多列分区 Global RF**（携带全量 `partitionByExprs` 算 `bucket_idx`）；若两列高度相关且单列选择率差，考虑**复合键 Tuple Bloom Filter** 或推动存储按组合键聚类/分区 | 多列分区 RF 不可下推单列存储索引（违反延迟物化）；且当 `partitionByExprs` 仅 1 列时别盲推其余列 GRF，防 Scan 等待时间反增 |
 | **多表星型/雪花连接中间结果爆炸** | 传统双表局部 RF 无法在多跳间提前消元 | 推进 **LIP / Robust Predicate Transfer（RPT+）**，在连接图上用非对称 Bloom 传递提前收缩基表，并加运行期低选择率熔断 | 切忌对高选择率（过滤掉 <10%）或超高 Build 基数表硬建 Bloom Filter，构造与探测开销会反超收益 |
 | **单列 `COUNT(DISTINCT)` 某单个节点 OOM / 极度长尾** | 走了三阶段按 `g` Shuffle 且 `g` 存在低基数/热点倾斜 | 切**四阶段按 `(g, d)` Shuffle**；若仍留在三阶段或受限引擎（Spark/Hive），加 **Salting 分桶打散**；确保 Local 阶段未过早跳过预聚合 | 若计划已走四阶段且 `NDV(d) > B`，再叠 Salting 属于纯冗余开销 |
-| **多列 `COUNT(DISTINCT a, b, c, ...)` Shuffle 流量与内存雪崩** | `Expand/Repeat` 引发 $k$ 倍数据膨胀，或 `multi_distinct` 汇聚到单点 | 大表/高基数/倾斜场景优先走 **CTE 拆分 + 独立 3/4 阶段聚合 + Join 合流**（或 Trino `SPLIT_TO_SUBQUERIES`）；小表/单 Tablet/极高 `g` 基数走 `multi_distinct`；稳定报表直接沉淀 **全局字典 + Roaring Bitmap** | CTE 拆分会增加一次物化与末尾 Join 成本；若输入表本身很小，反而比 `multi_distinct` 或 `Expand` 慢 |
+| **多列 `COUNT(DISTINCT a, b, c, ...)` Shuffle 流量与内存雪崩** | `Expand/Repeat` 引发 \(k\) 倍数据膨胀，或 `multi_distinct` 汇聚到单点 | 大表/高基数/倾斜场景优先走 **CTE 拆分 + 独立 3/4 阶段聚合 + Join 合流**（或 Trino `SPLIT_TO_SUBQUERIES`）；小表/单 Tablet/极高 `g` 基数走 `multi_distinct`；稳定报表直接沉淀 **全局字典 + Roaring Bitmap** | CTE 拆分会增加一次物化与末尾 Join 成本；若输入表本身很小，反而比 `multi_distinct` 或 `Expand` 慢 |
 
 三道深水区问题绕了一大圈，最终都指向同一条底层工程铁律：**数据库内核里没有“无条件更好”的银弹优化，只有被清晰界定了所有权不变量、路由前提和成本盈亏边界的受控机制。** 写代码如此，设计下一代湖仓与 AI 数据计算引擎亦复如是。
 

@@ -75,7 +75,7 @@ GROUP BY dept;
 
 - **管道级驻留**：从 `Scan -> Filter -> Join -> Aggregate -> Sort` 全部在 Device 内存指针上接力（例如通过 **Substrait** 一次性卸载整棵连续子计划），只有经过过滤和聚合后缩小了数个数量级的最终结果集才回传给 Host。
 - **压缩页直传 + GPU 原位解压（GPUDirect + `nvCOMP`）**：扫 Parquet 或 ORC 表时，绝不在 CPU 上先把 ZSTD / Snappy / LZ4 数据解压膨胀 4 倍再去挤狭窄的 PCIe 总线，而是直接把紧凑压缩字节流原样通过 DMA——或经由 **GPUDirect Storage（`cuFile`）** 绕过操作系统 Page Cache 从 NVMe 直注显存——送上 GPU，再利用 `nvCOMP` 在卡上以数百 GB/s 并行解压，相当于将物理 PCIe 的有效带宽凭空拓宽 3 到 5 倍。
-- **Multi-Stream 三缓冲时间轴重叠**：将大表切分为适中的流式分块（如 `32–64 MB`），开辟多条独立 `cudaStream_t` 队列：当 `Stream 1` 正通过 DMA 引擎搬运第 $i+1$ 批输入（H2D）时，SM 计算核心在 `Stream 2` 上全速处理第 $i$ 批算子，反向拷贝通道同时在 `Stream 3` 上回传第 $i-1$ 批收敛结果（D2H），让总线搬运被计算窗口自然吞没。
+- **Multi-Stream 三缓冲时间轴重叠**：将大表切分为适中的流式分块（如 `32–64 MB`），开辟多条独立 `cudaStream_t` 队列：当 `Stream 1` 正通过 DMA 引擎搬运第 \(i+1\) 批输入（H2D）时，SM 计算核心在 `Stream 2` 上全速处理第 \(i\) 批算子，反向拷贝通道同时在 `Stream 3` 上回传第 \(i-1\) 批收敛结果（D2H），让总线搬运被计算窗口自然吞没。
 - **统一内存架构的物理红利**：在 NVIDIA Grace Hopper（GH200）或 Grace Blackwell（GB200）等通过 **NVLink-C2C** 互联的平台上，CPU 与 GPU 共享高达 900 GB/s 的一致性互联带宽，显著削弱了传统 PCIe 的传输墙。
 
 ### 2.2 从 CPU SIMD 到 GPU SIMT：列式布局与算子映射

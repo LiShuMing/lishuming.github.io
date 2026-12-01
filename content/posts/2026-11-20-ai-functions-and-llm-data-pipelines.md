@@ -181,9 +181,15 @@ ds = ray.data.read_parquet("s3://bucket/tickets/") \
 
 ---
 
-## 三、执行引擎内核横评：Databricks Photon、Snowflake 与 StarRocks
+## 三、执行引擎内核横评：同一条混合 AI 查询落在 Photon、Snowflake 与 StarRocks 里会发生什么？
 
-回到数仓与 OLAP 阵营，语义算子并非空中楼阁——它跑在底层存储布局、向量化执行器、流水线调度器与动态过滤链路之上。**Databricks Photon**、**Snowflake** 与开源实时 OLAP 代表 **StarRocks** 在底层物理约束上作出了截然不同的下注，这直接决定了它们在传统分析与 AISQL 时代的上限与暗礁。
+把上面讨论的语义算子放回真实数仓内核，就会立刻看清为什么不能脱离底座谈 AISQL。不妨把开篇那条带关系过滤、维表关联与 `AI_FILTER` 的混合查询（`SELECT ... FROM support_tickets t JOIN product_dim p ON t.pid = p.id WHERE t.created_at >= '2026-01-01' AND AI_FILTER(...)`）同时丢进 **Databricks Photon**、**Snowflake** 和 **StarRocks**，看看数据如何穿过三套截然不同的执行引擎：
+
+- 进 **Databricks Photon** 时，小维表 `product_dim` 先通过 **Delta DFP** 裁剪 Parquet 文件，Photon 在 C++ 向量化层用 **Position List** 跳过无关行，而长链路重批推理（`ai_query`）天然依托 Spark Stage 级落盘与 `failOnError` 扛住单行或节点故障；
+- 进 **Snowflake** 时，Cortex AISQL 与纯 C++ Push 执行器无缝咬合，靠 **Micro-Partition Pruning** 和 **跨节点 Work-Stealing** 吸收掉 S3 读延迟与 LLM 响应长尾抖动；
+- 进 **StarRocks** 时，**Global Low-Cardinality 字典**与 **Global Runtime Filter** 先把结构化部分压到毫秒级，而 Shared-Data 下本就彻底剥离的 **Morsel CPU / Async IO 状态机**，恰恰为未来接入非阻塞异步 LLM 微批算子预留了天然的背压通道。
+
+下面从云原生护城河、向量化表示、流水线调度与 S3 Runtime Filter 裁剪四个维度，把三套内核的底层下注拆开横评。
 
 ![Photon、Snowflake 与 StarRocks 执行内核与动态过滤链路对比](/images/diagrams/db-photon-snowflake-starrocks-kernels.svg)
 
@@ -280,7 +286,8 @@ ds = ray.data.read_parquet("s3://bucket/tickets/") \
 
 ---
 
-> **参考资料与公开信息基线**
+> **延伸阅读与参考基线**
+> - **站内关联阅读**：本篇聚焦 **AI Functions 产品生态、离线批处理管线与三大 OLAP 执行内核对比**；若想深入关系代数融合、语义优化数学推导与四池异步执行内核设计，可看[《SQL 与大模型融合内核设计》]({{< relref "2026-11-22-sql-llm-operator-fusion-and-seven-stage-ai-data-pipeline.md" >}})；若想追溯 Pandas + Spark 到 Snowpark / MaxFrame / Daft 的十年融合路线，可看[《SQL 与 Python 生态的十年博弈》]({{< relref "2026-11-22-sql-and-python-ecosystem-convergence-in-ai-era.md" >}})。
 > - **云数仓与 OLAP 内核**：Alexander Behm et al., *Photon: A Fast Query Engine for Lakehouse Systems* (SIGMOD 2022) · Benoit Dageville et al., *The Snowflake Elastic Data Warehouse* (SIGMOD 2016) · Midhul Vuppalapati et al., *Building An Elastic Query Engine on Disaggregated Storage* (NSDI 2020) · Databricks 官方文档（Delta Lake Deletion Vectors、Liquid Clustering、UniForm & Iceberg v3、Dynamic File Pruning、`ai_query`、Foundation Model APIs Batch Inference、Lakebase）· Snowflake 官方文档（Gen2 Standard Warehouses、Dynamic Join Pruning、Cortex AISQL、`AI_FUNCTION_OPTIMIZATION`、AI Credits）· StarRocks 官方架构文档（Pipeline Execution Engine、Global Runtime Filter、Low-Cardinality Optimization、Shared-Data Architecture）。
 > - **分布式 LLM 管线与推理栈**：Ray Data 官方文档 · Daft（Eventual）Swordfish/Flotilla 多模态引擎文档 · NVIDIA NeMo Curator 文档 · vLLM（PagedAttention / Guided Decoding / Semantic Router）与 SGLang（RadixAttention）技术资料。
 > - **学术界前沿文献**：Liana Patel et al., *Semantic Operators and Their Optimization: Enabling LLM-Based Data Processing with Accuracy Guarantees in LOTUS* (PVLDB 2025) · Chunwei Liu et al., *Palimpzest: Optimizing AI-Powered Analytics with Declarative Query Processing* (CIDR 2025) · Shreya Shankar et al., *DocETL: Agentic Query Rewriting and Evaluation for Complex Document Processing* (UC Berkeley, 2024–2025)。

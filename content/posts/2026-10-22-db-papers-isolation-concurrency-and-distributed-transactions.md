@@ -101,9 +101,9 @@ Adya、Liskov 与 O'Neil 开篇直指 ANSI SQL-92 标准的根本病因：标准
 
 用这张表回看篇首的医生排班反例：\(T_1\) 读 `Bob=true` 被 \(T_2\) 改成 `false` 产生 \(T_1 \xrightarrow{rw} T_2\)，\(T_2\) 读 `Alice=true` 被 \(T_1\) 改成 `false` 产生 \(T_2 \xrightarrow{rw} T_1\)，两条 `rw` 边拼成 `G2-item` 二元环。快照隔离（SI）只拦写写冲突而不拦 `rw` 环，因此严格介于 `PL-2` 与 `PL-2.99`/`PL-3` 之间。
 
-再对比 `PL-2.99` 与 `PL-3` 之间那 `0.01` 的差距——假设银行对账事务 \(T_{\text{audit}}\) 先执行 `SELECT SUM(bal) FROM Acct WHERE branch = 'NYC'`（谓词读），再读取汇总控制表 `Summary.nyc_total`（按项读）；并发开户事务 \(T_{\text{open}}\) 先 `INSERT` 一张余额 `\$100` 的纽约新账户 \(a_{\text{new}}\)（将该对象的 `unborn` 初始版本翻转为可见版本，改变谓词匹配集），再把 `Summary.nyc_total` 加上 `\$100` 并提交。
+再对比 `PL-2.99` 与 `PL-3` 之间那 `0.01` 的差距——假设银行对账事务 \(T_{\text{audit}}\) 先执行 `SELECT SUM(bal) FROM Acct WHERE branch = 'NYC'`（谓词读），再读取汇总控制表 `Summary.nyc_total`（按项读）；并发开户事务 \(T_{\text{open}}\) 先 `INSERT` 一张余额 `$100` 的纽约新账户 \(a_{\text{new}}\)（将该对象的 `unborn` 初始版本翻转为可见版本，改变谓词匹配集），再把 `Summary.nyc_total` 加上 `$100` 并提交。
 
-如果存储引擎只在已存在的物理元组上挂行级读写锁（对应 `PL-2.99`），\(a_{\text{new}}\) 在 \(T_{\text{audit}}\) 扫描时根本尚未落表，行锁无处可挂！于是 \(T_{\text{audit}}\) 前半段汇总没算进这 `\$100`，后半段读取控制表却读到了 \(T_{\text{open}}\) 提交后的新总额，当场报出账实不符的假警报。把它画进 `DSG(H)`，两条冲突边严丝合缝地闭合成一条双节点 `G2` 环：
+如果存储引擎只在已存在的物理元组上挂行级读写锁（对应 `PL-2.99`），\(a_{\text{new}}\) 在 \(T_{\text{audit}}\) 扫描时根本尚未落表，行锁无处可挂！于是 \(T_{\text{audit}}\) 前半段汇总没算进这 `$100`，后半段读取控制表却读到了 \(T_{\text{open}}\) 提交后的新总额，当场报出账实不符的假警报。把它画进 `DSG(H)`，两条冲突边严丝合缝地闭合成一条双节点 `G2` 环：
 
 $$T_{\text{audit}} \xrightarrow{\text{predicate-}rw\;(a_{\text{new}}:\;\text{unborn} \ll a_{\text{new},1})} T_{\text{open}} \xrightarrow{\text{item-}wr\;(\text{Summary})} T_{\text{audit}}$$
 
@@ -172,7 +172,7 @@ $$T_{\text{total}} = T_{\text{useful}} + T_{\text{abort}} + T_{\text{ts\_alloc}}
 
 Peng 与 Dabek 给出的解法干净利落：**把每个业务列 `c` 展开为同行内的三个物理列族——`c:data`（存真实值）、`c:lock`（存未决锁及主锁坐标）、`c:write`（存已提交可见时间戳到数据时间戳的映射），并将整个跨行事务的生死大权，全部系于客户端任选的一个主键锁（Primary Lock）所在行的单行原子修改之上！**
 
-跟着论文 `Figure 5`（PDF p. 4）的“Bob 向 Joe 转账 7 美元”实例（初始时 Bob 在时间戳 `5` 有 `\$10`，Joe 在时间戳 `5` 有 `\$2`），逐步观察 Bigtable 底层三列状态如何严丝合缝地翻转：
+跟着论文 `Figure 5`（PDF p. 4）的“Bob 向 Joe 转账 7 美元”实例（初始时 Bob 在时间戳 `5` 有 `$10`，Joe 在时间戳 `5` 有 `$2`），逐步观察 Bigtable 底层三列状态如何严丝合缝地翻转：
 
 | 执行阶段 | 目标行键 | `bal:data` 多版本列 | `bal:lock` 持久锁列 | `bal:write` 提交可见列 | 对外读取可见状态 |
 | :--- | :--- | :--- | :--- | :--- | :--- |

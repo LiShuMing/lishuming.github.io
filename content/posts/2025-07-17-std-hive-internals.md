@@ -1,132 +1,60 @@
 ---
 title: std::hive 实现原理深度分析
 date: 2025-07-17T00:00:00+08:00
+lastmod: 2026-08-09T00:00:00+08:00
 categories:
   - 技术分享-summary
 tags:
   - C++
   - 2025
+description: "结合 C++26 P0447R28 标准与 plf::hive 源码，拆解 std::hive 如何用分段连续内存块、低复杂度 O(1) Jump-Counting Skipfield 与槽位内嵌 Free-List 同时兑现指针稳定性与高局部性遍历。"
+draft: false
+toc: true
 ---
 
-# std::hive 实现原理深度分析 —— 基于 plf::hive 源码
+## 1. 第一性原理：为什么 `vector` 和 `list` 之间一直缺一个容器？
 
-**分析版本**：Matt Bentley 的 [`plf::hive`](https://github.com/mattreecebentley/plf_hive)，本地源码 commit [`085899f`](https://github.com/mattreecebentley/plf_hive/commit/085899f55591e77d49ed168be4594200aa0f0c3a)（2026-07-31）。
+在数据库内核对象池、游戏实体管理或事件调度器里，工程师反复撞上同一个两难场景：**大量对象会被频繁随机插入和删除，外部系统还长期持有指向存活对象的指针或迭代器，同时主循环每帧或每批都要把全部存活对象高速遍历一遍。**
 
-**标准依据**：[`P0447R28`](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p0447r28.html) 与当前 C++ 工作草案的 [`[hive]`](https://eel.is/c++draft/hive) 章节。
+把手头熟悉的 C++ 标准容器放进去试试，最朴素的选择会立刻在物理内存布局上撞墙：
+- **`std::vector`**：连续内存对 CPU Cache 最友好，但中间删除要搬移后续元素，扩容更会整体重分配——外部持有的指针和迭代器瞬间全部悬空；
+- **`std::list`**：节点地址终身稳定且插入删除 `O(1)`，可每个元素单独 `new` 加上两个前后指针，遍历时疯狂触发跨内存页的 Pointer Chasing，把 CPU 预取器彻底废掉；
+- **`std::deque`**：靠分段定长块消除了两端扩容的整体搬迁，但**从中间任意位置删除元素依然要挪动相邻元素**，照样破坏指针稳定性。
 
-**目标读者**：对 C++ 容器实现有兴趣的系统、数据库内核和高性能计算工程师。
-
----
-
-## 1. 背景：为什么还需要一种容器
-
-在使用 C++ 时，经常要在两类场景之间做选择：一类是低频更新、频繁读取和遍历；另一类是频繁插入、删除，且对象之间还存在长期引用。
-
-静态或低更新场景通常选择固定大小或连续内存布局，例如 `std::array`、`std::vector`（配合 `reserve`）以及 Folly 的 `small_vector`。频繁更新的随机访问场景则经常选择 `std::list`。但在性能敏感场景中，我们又希望数据尽可能连续，以便更好地管理内存并利用 CPU cache。
-
-这种偏好在 query engine 中尤其明显：hash table 通常使用基于数组的线性探测；aggregate 算子会用 vector 保存 blocking columns；`std::list` 或以 `std::deque` 为底层的 `std::queue`，则更适合需要稳定地从两端组织数据的场景，例如 shuffle 中的缓冲队列。
-
-### 1.1 常见结构的静态/动态适用性
-
-| 数据结构 | 更适合的更新模式 | 原因与代价 |
-| --- | --- | --- |
-| `std::vector` | 非常适合静态或尾部追加 | 连续内存、cache locality 好、遍历快；中间插入和删除需要移动后续元素，扩容还会使引用和迭代器失效 |
-| `std::array` | 最静态 | 大小在编译期固定，没有扩容成本，布局最稳定 |
-| `std::span` | 只读视图或静态访问 | 不拥有数据，非常适合对既有连续内存做轻量访问；生命周期由外部负责 |
-| 排序后的 `vector` + `binary_search` | 非常适合静态查找 | 构建一次后查询为 `O(log N)`，通常比 tree/hash 更 cache-friendly |
-| `flat_map` / `flat_set` | 静态或低频更新 | 本质是排序数组，查询快、内存紧凑，但插入和删除为 `O(N)` |
-| `std::map` / `std::set` | 动态更新 | 红黑树使插入和删除为 `O(log N)`，但 pointer chasing 多、cache locality 差 |
-| `std::unordered_map` / `std::unordered_set` | 动态或混合 | 平均查询 `O(1)`，更新方便；具体局部性取决于拉链法或开放地址法，内存开销通常较大 |
-| B-tree 类容器 | 中低频更新 | 比红黑树的 locality 好，适合大规模有序索引 |
-| Trie | 取决于实现 | 静态 Trie 可以高度压缩；动态 Trie 的更新成本和内存占用通常更高 |
-| Perfect Hash | 极静态 | key 集合固定后可做到接近 `O(1)`、低冲突，但很难动态更新 |
-| Bloom Filter | 偏静态 | 构建后查询极快，适合作为只读过滤器；存在假阳性，不保存原始集合 |
-| Bitmap / Bitset | 非常适合静态集合 | 紧凑且对 SIMD/位运算友好，但要求 key domain 可以映射到位下标 |
-| CSR 图（Compressed Sparse Row） | 典型静态结构 | 图构建后连续存储，遍历很快；增删边昂贵 |
-| 邻接表（`vector<vector<...>>`） | 中等动态 | 比 CSR 更容易更新，但 locality 和压缩性略差 |
-| `std::list` | 频繁插入和删除 | 节点位置稳定，插入和删除为 `O(1)`；每个元素至少承担两个链接指针，遍历时 pointer chasing 严重 |
-| `std::deque` | 两端频繁更新 | 分段数组避免整体搬迁，随机访问为 `O(1)`；内存并非全局连续 |
-| `std::hive` | 频繁无序插入、删除并频繁遍历 | 分段连续，其他元素地址稳定，删除槽位可复用；不支持 `operator[]`，插入位置未指定 |
-
-### 1.2 从底层内存组织看容器
-
-大多数 C++ 数据结构最终建立在两种基本组织方式之上：连续内存（contiguous memory）和节点存储（node-based storage）。不同容器之间真正的区别不只是逻辑数据结构是 Tree、Hash 还是 Heap，更重要的是内存布局和访问策略。
-
-典型的连续内存结构包括：
-
-- `array`
-- `vector`
-- `string`
-- `flat_map`
-- `flat_set`
-- heap（通常由 `priority_queue` 包装）
-- sorted vector + binary search
-
-典型的节点存储结构包括：
-
-- `list`
-- `forward_list`
-- `map`
-- `set`
-- `multimap`
-- `multiset`
-
-那么 `hash_map`、`queue` 和 `priority_queue` 属于哪一种？
-
-- `hash_map` 只是逻辑数据结构。底层既可以采用拉链法，此时元素是 node-based；也可以采用开放地址法，此时数据主要位于数组中。必须看具体实现。
-- `priority_queue` 是容器适配器，逻辑上维护 heap；默认底层容器是 `vector`，因此通常是连续数组。
-- `queue` 也是容器适配器，默认底层容器是 `deque`，而不是 `vector` 或 `list`。`deque` 通常由 map of blocks（索引块加多个固定大小数据块）实现：两端插入只需在端部 block 写入，必要时新增 block，不需要像 `vector` 扩容那样搬迁所有元素；与 `list` 相比，它又避免了每个元素单独分配和严重的 pointer chasing。它是在整体连续性与两端更新成本之间的折中。
-
-### 1.3 `vector` 和 `list` 之间的空白
-
-`deque` 解决的是两端扩展问题，但不能同时提供“任意位置删除后其他元素地址稳定”和“遍历时较好的局部性”。我们真正需要的是：
-
-1. 单元素插入和删除为常数复杂度；
-2. 插入、删除不移动其他元素；
-3. 迭代器、指针和引用在对应元素未被删除时保持有效；
-4. 一个内存块中容纳多个元素，迭代时尽量顺序读取；
-5. 删除产生的空洞能够被后续插入复用。
-
-这就是 `std::hive` 的设计空间。它与 Apache Hive 无关；hive 在这里取“蜂巢”的含义。Daniel Lemire 的文章 [How fast is C++26 `std::hive`?](https://lemire.me/blog/2026/08/02/how-fast-is-c26s-stdhive/) 用一句话概括了其内部结构：
+填补这块空白的，正是已正式进入 **C++26 工作草案（P0447R28）** 的 **`std::hive`**（取“蜂巢”之意，与 Apache Hive 无关）。它用一份极其克制的交换——**放弃随机下标访问 `operator[]` 和确定插入顺序**——同时换回了五条稀缺性质：常数时间插删、绝不搬迁已有元素（指针/迭代器永久稳定）、块内顺序连续保留 Cache 局部性、以及空洞槽位原地复用。正如 Daniel Lemire 所概括的：
 
 > Internally, a hive is a linked list of blocks. Each block carries a skipfield: a small integer per slot that tells the iterator how many erased slots to jump over.
 
-需要先修正两个容易产生误解的说法：
+下面先用 8 个槽位手走一遍它的核心魔法，再顺着参考实现 `plf::hive` 的源码逐层拆解（源码版本与标准基线见文末）。
 
-- `std::hive` **不是一整块连续内存**，而是多个内部连续的 block/group 组成的链；准确描述是“分段连续”。
-- 截至本文分析的标准草案，`std::hive` 已进入 C++26 工作草案，而不再只是“标准候选”。`plf::hive` 是与标准提案接口保持一致的参考实现之一，但标准只规定行为和复杂度，不强制实现必须逐行复刻它。
+### 1.1 先走一遍 8 槽位实演：`erase → 4-way 合并 → O(1) 跳过 → emplace`
 
-在游戏引擎、实时仿真、事件系统和粒子系统中，大量对象会被持续创建和销毁，又被其他结构通过指针或迭代器引用。`std::list` 的碎片和 cache 不友好会成为瓶颈，`vector` 的搬迁又破坏引用稳定性。数据库内核中的运行期对象池、执行器状态、动态 row batch 也有类似矛盾。
+设想一个容量为 8 的 `group`（内存块），尾部额外多附带 1 个恒为 `0` 的哨兵位（Sentinel），初始塞满 8 个元素 `[A, B, C, D, E, F, G, H]`，此时 `skipfield` 全 0：
+
+```text
+slot:       0   1   2   3   4   5   6   7  [sentinel]
+elements:   A   B   C   D   E   F   G   H
+skipfield:  0   0   0   0   0   0   0   0  [0]
+```
+
+1. **删除 `B`（槽 1）与 `D`（槽 3）**：两处各自形成长度为 `1` 的独立空洞，`skipfield` 变为 `[0, 1, 0, 1, 0, 0, 0, 0]`；同时 `B` 和 `D` 腾出来的对象内存原地改存 free-list 的前后索引，该 `group` 挂入 `erasure_groups_head` 链表。
+2. **再删除夹在中间的 `C`（槽 2）**：它左右两侧都是空洞！如果朴素地把整段空洞长度都重写一遍，删除长连续空洞就会退化成 `O(k)`。`plf::hive` 采用 **Low-Complexity Jump-Counting Skipfield**——**只更新合并后空洞区间的首尾两个端点**（左端槽 1 与右端槽 3 全部写成总长度 `3`，中间槽 2 的值根本不参与正向/反向跨段跳转）：
+   ```text
+   elements:   A  [x] [x] [x]  E   F   G   H
+   skipfield:  0   3   2   3   0   0   0   0  [0]
+                   ▲       ▲
+                   └──首尾写成总跳步 3，写入严格 O(1)──┘
+   ```
+3. **无分支 `operator++` 迭代**：当迭代器站在 `A`（槽 0）向前步进时，只需先走 1 步到槽 1，读出 `skipfield[1] = 3`，再直接把指针加 `3`——**零循环、无分支一步跨越整片空洞直达 `E`（槽 4）**；反向 `--` 从 `E` 退到槽 3，读出 `skipfield[3] = 3` 同样一步跳回 `A`！
+4. **再次 `emplace(X)`**：直接从 `erasure_groups_head` 取出该块的 free-list 头（例如槽 1），原地 placement-new 构造 `X`，再把剩余空洞 `[2, 3]` 的首尾端点更新为 `2`，全程 `O(1)` 且 `A, E, F, G, H` 的内存地址纹丝不动。
 
 ---
 
 ## 2. 一张图理解 `plf::hive`
 
-先建立整体心智模型：一个 hive 不是只有一条 group 链，而是维护三套不同用途的链表。
+有了 8 槽位的直观感觉，再把视角拉高到整个容器层：一个 `plf::hive` 并不是只有一条 group 链，而是围绕读、写与预留三条热路径维护着三套协同链表：
 
-```text
-active group list（双向，决定迭代顺序）
-
-begin_iterator
-      │
-      ▼
-┌─────────┐   next    ┌─────────┐   next    ┌─────────┐
-│ group 0 │ ────────► │ group 1 │ ────────► │ group 2 │
-│ elements│ ◄──────── │ elements│ ◄──────── │ elements│
-│ skipfield│ previous │ skipfield│ previous │ skipfield│
-└─────────┘           └─────────┘           └─────────┘
-                                               ▲
-                                               │
-                                          end_iterator
-
-groups-with-erasures list（双向，只串有空洞的 active group）
-
-erasure_groups_head ──► group 1 ⇄ group 2
-
-unused-groups list（单向，保存 reserve/erase/clear 留下的预留块）
-
-unused_groups_head ──► reserved group ──► reserved group ──► null
-```
+![C++26 std::hive 三链表结构、分块布局与 O(1) Skipfield 跳块机制](/images/diagrams/sys-std-hive-layout-and-skipfield.svg)
 
 三条链分别回答三个问题：
 
@@ -1259,8 +1187,9 @@ hive 保证的是特定操作下的元素地址稳定，不自动解决 ABA 问�
 
 ---
 
-## 参考资料
+## 参考资料与源码基线
 
+- **源码与标准基线**：本文源码剖析基于 Matt Bentley 的 [`plf::hive`](https://github.com/mattreecebentley/plf_hive) 提交 [`085899f`](https://github.com/mattreecebentley/plf_hive/commit/085899f55591e77d49ed168be4594200aa0f0c3a)（2026-07-31），标准行为对照 C++26 提案 [`P0447R28`](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p0447r28.html) 与工作草案 [`[hive]`](https://eel.is/c++draft/hive) 章节（`plf::hive` 为标准接口参考实现之一，标准本身只约束语义与复杂度）。
 - [P0447R28: Introduction of `std::hive` to the standard library](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p0447r28.html)
 - [C++ working draft: `[hive]`](https://eel.is/c++draft/hive)
 - [`plf::hive` repository](https://github.com/mattreecebentley/plf_hive)
