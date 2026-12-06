@@ -26,3 +26,5 @@ tags
 
 # Local paper-import tooling
 /scripts/__pycache__/
+# roborev snapshots
+/.roborev/
