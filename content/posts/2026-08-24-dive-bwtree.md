@@ -1,7 +1,7 @@
 ---
 title: "【源码】深入 Bw-Tree：Mapping Table、Delta Chain 与无锁结构变更"
 date: 2026-08-24T00:00:00+08:00
-lastmod: 2026-11-12T00:00:00+08:00
+lastmod: 2026-12-03T00:00:00+08:00
 slug: "dive-bwtree"
 categories:
   - 数据库
@@ -37,7 +37,7 @@ toc: true
 
 在传统 B+-Tree 里，一旦某个叶子节点因为重整或扩容换了内存地址，持有它裸指针的父节点与左右兄弟节点就必须同步加锁改写指针，跨页锁序与死锁规避随之接管整个引擎。Bw-Tree 的破局点，是把“树节点的逻辑身份”与“它在内存里的物理字节”彻底拆开。
 
-在 [`src/bwtree.h`](https://github.com/wangziqi2013/BwTree/blob/09b7354d419513ac5648980e875e1a3246be396a/src/bwtree.h) 中，整棵树的根、父节点分隔项以及叶间双向链表，保存的全是稳定的 64 位整数 `NodeID`；真正的物理地址统一收归一张全局定长原子指针数组 `mapping_table` 管辖：
+在 [`src/bwtree.h`](https://github.com/wangziqi2013/BwTree/blob/09b7354d419513ac5648980e875e1a3246be396a/src/bwtree.h) 中，整棵树的根、父节点分隔项以及叶子层的右向兄弟链，保存的全是稳定的 64 位整数 `NodeID`（右兄弟号存在 `high_key_p->second` 里，没有反向指针）；真正的物理地址统一收归一张全局定长原子指针数组 `mapping_table` 管辖：
 
 ```cpp
 std::atomic<NodeID> root_id;
@@ -92,7 +92,7 @@ inline bool InstallNodeToReplace(NodeID node_id,
 
 ## 二、两阶段无闩锁结构变更：B-link 容错导航与 ABORT 合并边界
 
-单点页内更新靠 `Mapping Table + CAS` 轻松化解了，但当整合后的 `BaseNode` 逻辑项数涨破上限 `128`（`LEAF_NODE_SIZE_UPPER_THRESHOLD`）或跌破下限 `32`（`LEAF_NODE_SIZE_LOWER_THRESHOLD`）时，真正的硬骨头才浮出水面：**不加跨页锁，怎么安全地把一个节点劈成两半，或者把两个节点合二为一？**
+单点页内更新靠 `Mapping Table + CAS` 轻松化解了，但当整合后的 `BaseNode` 逻辑项数达到上限 `128`（`LEAF_NODE_SIZE_UPPER_THRESHOLD`，判定是 `>=`）或跌破下限 `32`（`LEAF_NODE_SIZE_LOWER_THRESHOLD`，判定是 `<=`）时，真正的硬骨头才浮出水面：**不加跨页锁，怎么安全地把一个节点劈成两半，或者把两个节点合二为一？**
 
 ### 2.1 两阶段分裂与读者 Help-Along 协作推进
 
@@ -105,7 +105,7 @@ Bw-Tree 借用了 Lehman-Yao **B-link Tree** 的经典不变量，把跨页分�
 沿着上图追踪一次具体的分裂与并发偶遇：
 
 1. **阶段一（子层切分并暴露 B-link 导航桥）**：分裂线程先在离线内存里建好承载 `[50, 90)` 的右半节点 `Base R`，申请新逻辑号 `NodeID = R` 安装进 `mapping_table[R]`（此时没有任何路径指向 `R`，绝对安全）；紧接着在左节点 `L` 上 `CAS` 发布一条 `LeafSplitNode`，将 `L` 的有效上界收缩为 `high_key = 50`，并把右兄弟指针设为 `next_node_id = R`。这一步 `CAS` 一旦成功，分裂在数据层就已经生效了！哪怕父节点此刻还完全不知道 `R` 的存在，并发查 `65` 的读线程落入 `L` 后，对比发现 `65 >= high_key(50)`，立刻就能顺着右兄弟 `NodeID` 横向跳进 `R` 拿到正确结果。
-2. **阶段二（协作补齐父节点分隔键）**：接下来需要把新分隔项 `(50, R)` 作为 `InnerInsertNode` 发布到 `Parent` 的链头上。精妙之处在于，Bw-Tree **不要求必须由原分裂线程独自跑完阶段二**。如果原分裂线程刚做完阶段一就被操作系统调度挂起了，任何后续路过 `L` 的普通读线程或写线程，在加载节点后都会例行调用 `FinishPartialSMO()`；一旦看到链上挂着尚未在父节点收敛的 `SplitDelta`，路人线程就会主动替它构造父级 `InnerInsertNode(50, R)` 并发起 `CAS`（即 **Help-Along 协作推进协议**）。即便原线程醒来后也去发了一次 `CAS`，败者只需根据父节点最新状态丢弃重复候选即可。唯一的特例是根节点分裂：因为根没有父节点，代码会构造一个指向左右子页的新根，再通过 `root_id.compare_exchange_strong(old_root, new_root)` 原子切换全局根号。
+2. **阶段二（协作补齐父节点分隔键）**：接下来需要把新分隔项 `(50, R)` 作为 `InnerInsertNode` 发布到 `Parent` 的链头上。精妙之处在于，Bw-Tree **不要求必须由原分裂线程独自跑完阶段二**。如果原分裂线程刚做完阶段一就被操作系统调度挂起了，后续走完整路径的线程（`Insert`、`Delete` 与迭代器的 `LowerBound` 定位）在加载节点后都会例行调用 `FinishPartialSMO()`；一旦看到链上挂着尚未在父节点收敛的 `SplitDelta`，该线程就会主动替它构造父级 `InnerInsertNode(50, R)` 并发起 `CAS`（即 **Help-Along 协作推进协议**）。点查 `GetValue()` 走的是 `TraverseReadOptimized()` 分支，只处理 `InnerAbortNode` 与 remove 节点（遇到 remove 直接置 `abort_flag` 后重试整条路径），不会替分裂补父项；点查的正确性由 `high_key` 与右兄弟指针保证，父层补齐因此通常落在写线程身上。即便原线程醒来后也去发了一次 `CAS`，败者只需根据父节点最新状态丢弃重复候选即可。唯一的特例是根节点分裂：因为根没有父节点，代码会构造一个指向左右子页的新根，再通过 `root_id.compare_exchange_strong(old_root, new_root)` 原子切换全局根号。
 
 ### 2.2 为什么节点合并难得多：Open BwTree 的 `InnerAbortNode` 妥协
 
@@ -121,7 +121,7 @@ bool ret = InstallNodeToReplace(parent_node_id,
                                 parent_node_p);
 ```
 
-合并线程必须先在父节点链头 `CAS` 挂上一枚 `InnerAbortNode`，强行拦住所有基于旧父快照试图提交的并发修改；随后在待删子节点发布 `LeafRemoveNode` / `InnerRemoveNode`（把迟到的访问重定向往左兄弟），摘除父节点的 `ABORT` 标记，最后才将数据并入左兄弟并向父节点发布 `InnerDeleteNode`。
+合并线程必须先在父节点链头 `CAS` 挂上一枚 `InnerAbortNode`，强行拦住所有基于旧父快照试图提交的并发修改；随后在待删子节点发布 `LeafRemoveNode` / `InnerRemoveNode`（把迟到的访问重定向往左兄弟），紧接着把本轮操作标记为 `abort`、调用 `RemoveAbortOnParent()` 摘掉 `ABORT` 标记，然后交回上层重试。**数据真正并入左兄弟（`PostLeafMergeNode` / `PostInnerMergeNode`）以及父节点上的 `InnerDeleteNode`，并不由这个线程完成**，而是由下一个在 `FinishPartialSMO()` 中路过 remove 节点的线程补齐——这与分裂的 Help-Along 是同一套协作模型。
 
 这恰恰暴露了阅读并发源码时最值得警惕的工程现实：代码里没有 `std::mutex`，绝不自动等于算法满足理论上的严格无锁。我们必须把三个常被混为一谈的进展保证（Progress Guarantee）掰开看清：
 
@@ -148,7 +148,7 @@ Bw-Tree 采用的是**基于全局代次的内存回收（Epoch-Based Reclamatio
 1. **线程预注册与缓存行隔离**：所有访问树的线程必须在实例工作前调用 `RegisterThread()` 领取独立的 `gc_id`（`gc_id = total_thread_num.fetch_add(1)`），每线程的 GC 元数据结构体做了严格的 Cache-Line 对齐，彻底杜绝线程各自更新活跃代次时的伪共享（False Sharing）；
 2. **受保护临界区**：每次读写操作入口调用 `JoinEpoch()` 把全局当前代次记入本线程的 `last_active_epoch`，操作结束调用 `LeaveEpoch()` 清除活跃标记——任何从 `mapping_table` 取出的裸指针，其生命周期严禁逃出这对括号；
 3. **按代次挂入垃圾链**：被整合或 SMO 替换下来的旧链，连同删除时刻的全局代次 `E_del` 一起挂进当前线程私有的垃圾链表（对于移除节点的 `LeafRemoveNode` / `InnerRemoveNode` 还一并携带 `removed_id`）；
-4. **安全水位批量清扫**：当某线程攒够 `1024` 个待回收节点时，触发 `PerformGC()` 扫描所有已注册线程，算出最小的 `last_active_epoch` 作为安全边界。只要垃圾对象的 `E_del < min_active_epoch`，就证明当时可能见过它的所有在途读者百分之百已经离开了现场，可以放心物理析构。
+4. **安全水位批量清扫**：当某线程的待回收节点数超过 `1024`（`GC_NODE_COUNT_THREADHOLD`，判定是 `>`）时，触发 `PerformGC()` 扫描所有已注册线程，算出最小的 `last_active_epoch` 作为安全边界。只要垃圾对象的 `E_del < min_active_epoch`，就证明当时可能见过它的所有在途读者百分之百已经离开了现场，可以放心物理析构。
 
 这套机制直接决定了范围迭代器 `ForwardIterator`（`Begin()` / `Begin(start_key)`）的写法：既然调用方可能在两次 `++iter` 之间停顿几百毫秒，迭代器就绝不能长期攥着一个裸叶子链指针不放（否则要么违背协议惨遭释放，要么长期不调 `LeaveEpoch()` 一人拖死全局内存回收，导致短命 Delta 链无限堆积撑爆内存）。因此，Open BwTree 的迭代器在进入 Epoch 后，会一口气把当前逻辑叶子的有序键值对**完整拷贝物化**到私有的 `IteratorContext` 数组中，随即立刻退出 Epoch；等扫完当前页需要跨页时，再凭保存的 `high_key` 重新下探定位下一张逻辑页（顺带规避并发合并可能带来的边界重复）。
 
@@ -195,5 +195,6 @@ Bw-Tree 采用的是**基于全局代次的内存回收（Epoch-Based Reclamatio
 
 还需要留意当前开源仓库在工程落地上的几处硬边界：其一，`MAPPING_TABLE_SIZE` 被硬编码为定长 `1 << 20`（约 104 万槽位，裸指针数组约占 8 MiB），且 `InvalidateNodeID()` 中将废弃 ID 压回 [`atomic_stack.h`](https://github.com/wangziqi2013/BwTree/blob/09b7354d419513ac5648980e875e1a3246be396a/src/atomic_stack.h) 空闲栈的代码处于注释关闭状态（`// free_node_id_list.SingleThreadPush(node_id);`），长期高频分裂合并会单调耗尽 `next_unused_node_id`；其二，线程池必须在建树前静态完成 `RegisterThread()`，动态临时起停线程会破坏 Epoch 水位数组契约；其三，仓库构建脚本仍绑定早期的 `g++-5`、PAPI 与 jemalloc 参数，迁移至现代编译器时需重配工具链并挂载 ASan/TSan 做长稳并发压测。
 
-- **源码基线**：[wangziqi2013/BwTree](https://github.com/wangziqi2013/BwTree/tree/09b7354d419513ac5648980e875e1a3246be396a)（主干提交 `09b7354`）
+- **源码基线**：[wangziqi2013/BwTree](https://github.com/wangziqi2013/BwTree/tree/09b7354d419513ac5648980e875e1a3246be396a)（主干提交 `09b7354`，2018-11-14 之后仓库无新提交）
+- **复核记录（2026-12-03）**：本地快照 HEAD 仍为 `09b7354`，仓库处于停更状态，不存在上游漂移。逐条核对 `src/bwtree.h`（9,471 行）后修正三处表述：叶子链只有指向右兄弟的 `high_key_p->second`，不是双向链表；点查 `GetValue()` 走 `TraverseReadOptimized()`，只容忍 remove/`ABORT` 节点、不参与分裂补齐；remove 节点发布后由原线程摘掉 `ABORT` 并中止，实际合并与 `InnerDeleteNode` 由后续线程在 `FinishPartialSMO()` 中补齐。阈值判定同步改为源码里的 `>=` / `<=` / `>`。
 - **核心参考文献**：Justin J. Levandoski, David B. Lomet, Sudipta Sengupta, *The Bw-Tree: A B-tree for New Hardware*, [ICDE 2013](https://www.microsoft.com/research/publication/the-bw-tree-a-b-tree-for-new-hardware/)；Ziqi Wang et al., *Building a Bw-Tree Takes More Than Just Buzz Words*, [SIGMOD 2018](https://dl.acm.org/doi/10.1145/3183713.3196895).

@@ -2,7 +2,7 @@
 title: "【源码】libdb：从 B-Tree 页、WAL 与 MVCC 理解嵌入式 OLTP 引擎"
 slug: "libdb-source-notes"
 date: 2026-08-26T00:00:00+08:00
-lastmod: 2026-11-12T00:00:00+08:00
+lastmod: 2026-12-03T00:00:00+08:00
 categories:
   - Database Engineering
 tags:
@@ -127,8 +127,9 @@ split:
     case 0:
         break;
     case DB_NEEDSPLIT:
-        __bam_stkrel(dbc, STK_CLRDBC | STK_NOLOCK); /* 释放已失效的旧路径页帧与短期锁 */
-        cp->pgno = PGNO_INVALID;
+        /* 释放已失效的旧路径页帧与短期锁（示意：实际按 stack 标记选 stkrel 或 DISCARD_CUR） */
+        __bam_stkrel(dbc, STK_CLRDBC | STK_NOLOCK);
+        cp->pgno = PGNO_INVALID;                     /* 仅在 own == 0 时执行 */
         __bam_split(dbc, key, &root_pgno);
         goto split;                                  /* 跳回起点重新搜索定位 */
     }
@@ -279,7 +280,7 @@ if (UNDO && page_lsn == record_lsn) {
 
 第一，**快照时间戳 `read_lsn` 采用惰性获取（Lazy Snapshot Acquisition）**。调用 `__txn_begin()` 时，`td->read_lsn` 和 `td->visible_lsn` 都被初始化为无穷大 `MAX_LSN`；直到该事务（或其嵌套子事务溯源找到的顶层父事务）第一次通过 [`__memp_fget()`](https://github.com/berkeleydb/libdb/blob/c4811dc87/src/mp/mp_fget.c) 真正触碰多版本页面时，才调 `__log_current_lsn_int()` 拍下那一刻的日志水位作为快照上界。这样一来，事务开启后若先做了一堆网络准备或非多版本操作，绝不会白白拿一个过老的快照去拖累历史版本回收。
 
-第二，**整页拷贝与防撕裂可见性判定**。当写事务试图调 `__memp_dirty()` 修改一张不属于自己私有的多版本缓冲页时，`makecopy` 分支立刻分配一个新的缓冲头 `alloc_bhp`，把整张 4 KiB/8 KiB 页面原样 `memcpy` 过去，通过 `SH_CHAIN_INSERT_AFTER` 插到该 `(file, pgno)` 版本链 `vc` 的最新端，并将 `td_off` 指向当前写事务。等到写事务成功提交、拿到提交记录的 LSN 赋给 `td->visible_lsn` 后，该页版本才正式对后来者可见。并发读者顺着版本链从新往旧找第一个满足 `BH_OWNED_BY(本事务)` 或 `BH_VISIBLE(read_lsn)` 的缓冲帧时，[`src/dbinc/mp.h`](https://github.com/berkeleydb/libdb/blob/c4811dc87/src/dbinc/mp.h) 里的 `BH_VISIBLE` 宏甚至特意对 `visible_lsn` 的文件号与偏移量做了两次校验，确保即便撞上写者正在并发赋值的瞬间，读到半截的 LSN 也会被安全当作“未来不可见”处理。
+第二，**整页拷贝与防撕裂可见性判定**。当写事务试图调 `__memp_dirty()` 修改一张不属于自己私有的多版本缓冲页时，`makecopy` 分支立刻分配一个新的缓冲头 `alloc_bhp`，把整张 4 KiB/8 KiB 页面原样 `memcpy` 过去，通过 `SH_CHAIN_INSERT_AFTER` 插到该 `(file, pgno)` 版本链 `vc` 的最新端，并将 `td_off` 指向当前写事务。等到写事务成功提交、拿到提交记录的 LSN 赋给 `td->visible_lsn` 后，该页版本才正式对后来者可见。并发读者顺着版本链从新往旧找第一个满足 `BH_OWNED_BY(本事务)` 或 `BH_VISIBLE(read_lsn)` 的缓冲帧时，[`src/dbinc/mp.h`](https://github.com/berkeleydb/libdb/blob/c4811dc87/src/dbinc/mp.h) 里的 `BH_VISIBLE` 宏甚至把 `visible_lsn` 拆成文件号与偏移量两次 32 位读取，并在注释里说明：即便撞上写者正在并发赋值的瞬间、只读到半截 LSN，缺失的一半仍停在 `UINT32_MAX`，比较结果会落向“未来不可见”一侧。
 
 第三，**长事务逼出的 Freezer 冷冻机制**。整页 COW 最大的软肋，在于改 10 个字节也要复制整张 8 KiB 页；假如有个粗心的慢查询捏着半小时前的 `read_lsn` 迟迟不结束，它身后的整串旧 `BH` 就统统不能被判定为 `BH_OBSOLETE` 回收，很快就会把宝贵的内存缓冲池塞满。为此，[`__memp_bh_freeze()`](https://github.com/berkeleydb/libdb/blob/c4811dc87/src/mp/mp_mvcc.c) 在内存承压时会把旧版本的页面字节刷进 `__db.freezer.<cache>.<bucket>.<pagesize>` 临时文件，内存里只留一个轻量的 `BH_FROZEN` 空壳头；万一那个慢读者真读到了这页，再按需解冻（Thaw）读回内存。这清晰揭示了工程代价的传导链：长快照在页级 MVCC 下不仅费内存，还会直接演化成额外的临时盘读写 I/O。
 
@@ -308,7 +309,7 @@ for (siread = obj->sireaders; siread != NULL; siread = next) {
 
 2. **版本链路径（先写后读：`W` 已写出新版本甚至已提交，旧快照 `R` 后到跳过它）**：在 [`__memp_si_rwconflict()`](https://github.com/berkeleydb/libdb/blob/c4811dc87/src/mp/mp_fget.c) 中，当快照读者在 `BH` 版本链上选定满足 `visible_lsn <= read_lsn` 的旧版本后，代码不会立刻返回，而是掉头沿着版本链向更新（Newer）的方向回扫一遍——只要发现有更新版本的拥有者仍在运行、或者是在本读者 `read_lsn` 之后才提交的，就说明本读者为了维持旧快照而“闭眼跳过了并发新写入”，当场补记一条 `R --rw--> W`（置 `R.RCONF` 与 `W.WCONF`）！
 
-到了 [`__txn_commit()`](https://github.com/berkeleydb/libdb/blob/c4811dc87/src/txn/txn.c) 准备提交的临门一脚，引擎只需在 `TXN_SYSTEM_LOCK` 保护下检查当前事务是否同时亮起了 `TXN_DTL_RCONF` 和 `TXN_DTL_WCONF` 两个标志位：一旦双双命中，立刻判定为危险结构枢轴，拒绝提交并返回 `DB_SNAPSHOT_CONFLICT` 交由应用层整事务回滚重试。而且，为了防止读者 `T1` 提交释放句柄后写者 `T2` 才姗姗来迟漏记第一条边，挂有 `SIREAD` 标记的 `TXN_DETAIL` 会由原子引用计数 `si_ref` 续命，直到全局最老快照越界后才由后台 GC 回收。由于当前冲突粒度建立在物理页（Page Granularity）而非单键上，高并发争抢同一张热点小页时会出现假阳性（False Positive）连坐中止，这也是业务选型时必须纳入考量的吞吐代价。
+到了 [`__txn_commit()`](https://github.com/berkeleydb/libdb/blob/c4811dc87/src/txn/txn.c) 准备提交的临门一脚，引擎只需在 `TXN_SYSTEM_LOCK` 保护下检查当前事务是否同时亮起了 `TXN_DTL_RCONF` 和 `TXN_DTL_WCONF` 两个标志位：一旦双双命中，立刻判定为危险结构枢轴，拒绝提交并返回 `DB_SNAPSHOT_CONFLICT` 交由应用层整事务回滚重试。两条捕获路径也可能提前收网：锁表路径在读者已带 `WCONF` 且状态为已提交、或写者自己已带 `RCONF` 时直接返回 `DB_SNAPSHOT_UNSAFE`；版本链路径在读者已带 `WCONF`（自己就是枢轴），或新版本写者已带 `RCONF` 且已提交（它自己就是漏网的枢轴）时，直接返回 `DB_SNAPSHOT_CONFLICT`。提交期的双标志检查是最后一道兜底。而且，为了防止读者 `T1` 提交释放句柄后写者 `T2` 才姗姗来迟漏记第一条边，挂有 `SIREAD` 标记的 `TXN_DETAIL` 会由原子引用计数 `si_ref` 续命，直到全局最老快照越界后才由后台 GC 回收。由于当前冲突粒度建立在物理页（Page Granularity）而非单键上，高并发争抢同一张热点小页时会出现假阳性（False Positive）连坐中止，这也是业务选型时必须纳入考量的吞吐代价。
 
 ---
 
@@ -363,3 +364,5 @@ make -j4 LIBS='-lrt -lpthread'
 编译产出的 `db_printlog` 是下一步动手实验的最佳显微镜——后续可构造一组并发双事务写偏斜用例现场触发 `DB_SNAPSHOT_CONFLICT`，并对比一次含大对象溢出与分裂的 `DB->put` 在物理日志里展开的完整记录序列。
 
 - **源码基线**：[berkeleydb/libdb](https://github.com/berkeleydb/libdb) 社区分支 `v5.3.34`（提交 [`c4811dc8`](https://github.com/berkeleydb/libdb/commit/c4811dc87)）。相较于早年 Oracle 官方停更的 5.3.28，该社区基线已合入 [`RFC 0003`](https://github.com/berkeleydb/libdb/blob/c4811dc87/rfc/0003-ssi-serializable-snapshot-isolation.md)（将 `DB_TXN_SNAPSHOT` 升级为 SSI，注意当前 SSI 尚不支持 XA/2PC `prepare()`）、B-Tree Root Snapshot 乐观快路、Cache Cooling 以及 `io_uring`/POSIX AIO 异步后端等关键演进。
+- **复核记录（2026-12-03）**：本地快照 HEAD 与文中 pin 同为 `c4811dc87`。逐条核对 `env_open.c` 的子系统启动顺序与 pgin/pgout 注册、`db_page.h` 的 26 字节页头、`bt_search.c` 的 Root Snapshot 快路与二分步长、`bt_cursor.c` 的 `DB_NEEDSPLIT` 重试循环、`bt_put.c` 的前后缀差异日志、`log_put.c` 的记录头序列化、`txn.c` 的三种提交档位与 `DB_TXN_SNAPSHOT`→`TXN_SNAPSHOT_SAFE` 折叠、`env_recover.c` 的 Pass #0–#3、`mp_fget.c`/`mp_mvcc.c` 的惰性 `read_lsn`、整页 COW 与 Freezer、`lock.c`/`txn.c` 的 SSI 双路径与 `si_ref`，以及 `rep_record.c` 的乱序补洞。主干机制与代码一致；本次只做两处精确化：`BH_VISIBLE` 是分两次 32 位读取而非“两次校验”；补记 SSI 的提前中止错误码 `DB_SNAPSHOT_UNSAFE`（锁表路径）与 `DB_SNAPSHOT_CONFLICT`（版本链与提交期）的分工。
+- **本次未验证**：没有重新编译 libdb，也没有构造写偏斜用例实跑 `DB_SNAPSHOT_CONFLICT`；构建参数与运行结论仍来自 2026-08 的记录。
