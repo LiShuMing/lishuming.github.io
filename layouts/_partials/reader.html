@@ -1,0 +1,16 @@
+{{ if or (eq .Section "atlas") (in .Content "<img ") }}
+<dialog class="viewer" aria-label="查看大图" data-views="{{ partialCached "diagram-views.html" . | jsonify }}">
+  <div class="viewer-tools">
+    <button type="button" data-zoom="out" aria-label="缩小">−</button>
+    <button type="button" data-zoom="fit" aria-label="适应窗口">适应</button>
+    <button type="button" data-zoom="in" aria-label="放大">+</button>
+    <a class="viewer-original" target="_blank" rel="noopener">原图 ↗</a>
+    <a class="viewer-interactive" hidden>交互视图</a>
+    <button type="button" class="viewer-close" aria-label="关闭大图" autofocus>×</button>
+  </div>
+  <div class="viewer-stage"><img alt="" draggable="false"></div>
+  <div class="viewer-caption"></div>
+</dialog>
+{{ end }}
+{{ $reader := resources.Get "reader.js" | fingerprint "sha256" }}
+<script src="{{ $reader.RelPermalink }}" defer></script>

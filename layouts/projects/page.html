@@ -1,0 +1,190 @@
+{{ define "extra_head" }}
+{{- if .Param "math" }}
+  {{ partial "math.html" . }}
+{{- end }}
+<script defer src="/media/js/code-highlight.js"></script>
+{{ end }}
+
+{{ define "main" }}
+{{- $hasToc := gt (len (findRE "<li>" .TableOfContents)) 0 -}}
+{{- $hasRelated := gt (len (default slice .Params.related_posts)) 0 -}}
+{{- $hasReleases := gt (len (default slice .Params.releases)) 0 -}}
+{{- $showToc := and (ne .Params.toc false) (or $hasToc $hasRelated $hasReleases) -}}
+
+<div class="post-layout{{ if not $showToc }} post-layout--without-toc{{ end }}">
+  {{ if $showToc }}
+  <aside class="post-toc" aria-label="项目目录">
+    <details open>
+      <summary>项目目录</summary>
+      {{ .TableOfContents }}
+      {{- if or $hasRelated $hasReleases }}
+      <ul class="project-toc-extra">
+        {{- if $hasRelated }}
+        <li><a href="#related-posts">相关深度文章</a></li>
+        {{- end }}
+        {{- if $hasReleases }}
+        <li><a href="#release-notes">更新日志 ({{ len .Params.releases }})</a></li>
+        {{- end }}
+      </ul>
+      {{- end }}
+    </details>
+  </aside>
+  {{ end }}
+
+  <div class="post-main">
+    <p class="project-breadcrumb">
+      <a href="{{ "/projects/" | relURL }}">← 返回全部项目</a>
+    </p>
+
+    <header class="post-header project-hero">
+      <div class="project-hero-eyebrow">
+        {{- with .Params.category }}
+        <span class="project-category">{{ . }}</span>
+        {{- end }}
+        {{- with .Params.license }}
+        <span class="project-license">{{ . }}</span>
+        {{- end }}
+      </div>
+
+      <h1 class="post-title">{{ .Title }}</h1>
+
+      {{- with .Params.tagline }}
+      <p class="project-hero-tagline">{{ . }}</p>
+      {{- end }}
+
+      <div class="project-hero-bar">
+        {{- with .Params.stack }}
+        <div class="project-stack" aria-label="技术栈">
+          {{ range . }}
+          <span class="project-tag">{{ . }}</span>
+          {{ end }}
+        </div>
+        {{- end }}
+
+        <div class="project-hero-actions">
+          {{- with .Params.repo }}
+          <a class="project-btn project-btn--primary" href="{{ . }}" target="_blank" rel="noopener noreferrer">GitHub 仓库 ↗</a>
+          {{- end }}
+          {{- if $hasReleases }}
+          <a class="project-btn project-btn--ghost" href="#release-notes">更新日志 ({{ len .Params.releases }})</a>
+          {{- end }}
+        </div>
+      </div>
+
+      {{- with .Params.releases }}
+      {{- $latest := index . 0 -}}
+      <p class="project-hero-updated">
+        最近更新 <time datetime="{{ $latest.date }}">{{ $latest.date }}</time>
+        {{- with $latest.version }} · <span>{{ replaceRE "^[0-9]{4}-[0-9]{2} · " "" . }}</span>{{ end }}
+      </p>
+      {{- end }}
+    </header>
+
+    {{ with .Params.benchmark }}
+      <figure class="benchmarks">
+        <figcaption>
+          <strong>{{ .title }}</strong>
+          <a href="{{ $.Params.repo }}/commit/{{ .commit }}" target="_blank" rel="noopener noreferrer">测试记录 · {{ .commit }} ↗</a>
+        </figcaption>
+        <div class="benchmark-grid">
+          {{ range .runs }}
+          <div>
+            <strong>{{ .name }}</strong> · {{ .sample }}
+            <div class="benchmark-row">优化前<span></span><b>{{ .before }} s</b></div>
+            <div class="benchmark-row">优化后<span style="width: {{ mul 100 (div .after .before) }}%"></span><b>{{ .after }} s</b></div>
+          </div>
+          {{ end }}
+        </div>
+        <small>条长以各组优化前的耗时为基准。</small>
+      </figure>
+    {{ end }}
+    <section class="post project-body">
+      {{ .Content }}
+    </section>
+
+    {{- if $hasRelated }}
+    <section class="project-section" aria-labelledby="related-posts">
+      <h2 id="related-posts">相关深度文章</h2>
+      <ul class="project-related-list">
+        {{ range .Params.related_posts }}
+        <li>
+          <a href="{{ relref $ .path }}">{{ .title }}</a>
+          {{- with .note }}<span class="project-related-note"> — {{ . }}</span>{{ end }}
+        </li>
+        {{ end }}
+      </ul>
+    </section>
+    {{- end }}
+
+    {{- if $hasReleases }}
+    <section class="project-section" aria-labelledby="release-notes">
+      <div class="project-section-head">
+        <h2 id="release-notes">更新日志</h2>
+        <span class="project-section-count">共 {{ len .Params.releases }} 条记录</span>
+      </div>
+      <ol class="release-timeline">
+        {{ range $i, $rel := .Params.releases }}
+        <li class="release-item{{ if eq $i 0 }} release-item--latest{{ end }}">
+          <details{{ if eq $i 0 }} open{{ end }}>
+            <summary class="release-header">
+              <time class="release-date" datetime="{{ $rel.date }}">{{ $rel.date }}</time>
+              <span class="release-version">{{ replaceRE "^[0-9]{4}-[0-9]{2} · " "" $rel.version }}</span>
+            </summary>
+            {{- with $rel.summary }}
+            <p class="release-summary">{{ . }}</p>
+            {{- end }}
+            {{- with $rel.changes }}
+            <ul class="release-changes">
+              {{ range . }}
+              <li>{{ . }}</li>
+              {{ end }}
+            </ul>
+            {{- end }}
+            {{- if or $rel.post $rel.link $rel.commit }}
+            <p class="release-links">
+              {{- with $rel.commit }}
+              {{ if $.Params.repo }}<a href="{{ $.Params.repo }}/commit/{{ . }}" target="_blank" rel="noopener noreferrer">提交 <code class="release-commit">{{ . }}</code> ↗</a>{{ else }}<code class="release-commit">{{ . }}</code>{{ end }}
+              {{- end }}
+              {{- with $rel.post }}
+              <a href="{{ relref $ . }}">阅读相关文章 →</a>
+              {{- end }}
+              {{- with $rel.link }}
+              <a href="{{ . }}" target="_blank" rel="noopener noreferrer">查看变更 ↗</a>
+              {{- end }}
+            </p>
+            {{- end }}
+          </details>
+        </li>
+        {{ end }}
+      </ol>
+    </section>
+    {{- end }}
+
+    {{- $siblings := .Parent.RegularPages.ByWeight -}}
+    {{- $prev := false -}}
+    {{- $next := false -}}
+    {{- range $idx, $p := $siblings -}}
+      {{- if eq $p.RelPermalink $.RelPermalink -}}
+        {{- if gt $idx 0 }}{{ $prev = index $siblings (sub $idx 1) }}{{ end -}}
+        {{- if lt (add $idx 1) (len $siblings) }}{{ $next = index $siblings (add $idx 1) }}{{ end -}}
+      {{- end -}}
+    {{- end -}}
+    {{- if or $prev $next }}
+    <nav class="project-pager" aria-label="相邻项目">
+      <div class="project-pager-prev">
+        {{- if $prev }}
+        <a href="{{ $prev.RelPermalink }}">← 上一个项目：{{ $prev.Title }}</a>
+        {{- end }}
+      </div>
+      <div class="project-pager-next">
+        {{- if $next }}
+        <a href="{{ $next.RelPermalink }}">下一个项目：{{ $next.Title }} →</a>
+        {{- end }}
+      </div>
+    </nav>
+    {{- end }}
+  </div>
+</div>
+
+{{ partial "reader.html" . }}
+{{ end }}

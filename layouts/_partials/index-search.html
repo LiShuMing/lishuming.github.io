@@ -1,0 +1,33 @@
+<p class="term-status" role="status"></p>
+<button class="term-more" type="button" hidden>显示全部{{ .label }}</button>
+<script>
+(() => {
+  const search = document.querySelector('.term-search');
+  const more = document.querySelector('.term-more');
+  const status = document.querySelector('.term-status');
+  const terms = Array.from(document.querySelectorAll('#terms > [data-search]'));
+  const limit = {{ .limit }};
+  let expanded = Boolean(location.hash);
+  function filter() {
+    const query = search.value.trim().toLowerCase();
+    let count = 0;
+    for (const term of terms) {
+      const match = term.dataset.search.toLowerCase().includes(query);
+      if (match) count++;
+      term.hidden = !match || (!expanded && !query && count > limit);
+    }
+    more.hidden = expanded || Boolean(query) || count <= limit;
+    status.textContent = query ? (count ? '找到 ' + count + ' 项' : '没有匹配项，试试其他关键词。') : '';
+  }
+  search.hidden = false;
+  search.addEventListener('input', filter);
+  more.addEventListener('click', () => {
+    expanded = true;
+    filter();
+    const next = terms[limit];
+    (next.matches('a') ? next : next.querySelector('a')).focus({ preventScroll: true });
+  });
+  window.addEventListener('pageshow', filter);
+  filter();
+})();
+</script>

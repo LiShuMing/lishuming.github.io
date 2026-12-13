@@ -16,7 +16,6 @@
     <link rel="stylesheet" type="text/css" href="{{ $stylesheet.RelPermalink }}" integrity="{{ $stylesheet.Data.Integrity }}" crossorigin="anonymous">
     {{- end }}
 
-    <script type="text/javascript" src="/media/js/jquery-1.7.1.min.js"></script>
     {{ block "extra_head" . }}{{ end }}
   </head>
   <body>
@@ -24,12 +23,16 @@
       <div id="main" role="main">
         <header class="site-header">
           <div class="brand">
-            <h1><a href="/" class="sitename" rel="home" title="返回首页">{{ .Site.Title }}</a></h1>
+            {{ if .IsHome }}<h1>{{ end }}<a href="/" class="sitename" rel="home" title="返回首页">{{ .Site.Title }}</a>{{ if .IsHome }}</h1>{{ end }}
             <p id="description">{{ .Site.Params.description }}</p>
           </div>
           <nav aria-label="主导航">
+            {{- $page := . -}}
             {{ range .Site.Menus.main }}
-            <a href="{{ .URL }}" class="navigator" title="{{ .Name }}">{{ .Name }}</a>
+            {{- $isHome := and (eq .URL "/") $page.IsHome -}}
+            {{- $isSection := and (ne .URL "/") (ne .URL "/index.xml") (hasPrefix $page.RelPermalink .URL) -}}
+            {{- $active := or ($page.IsMenuCurrent "main" .) ($page.HasMenuCurrent "main" .) $isHome $isSection -}}
+            <a href="{{ .URL }}" class="navigator{{ if $active }} is-active{{ end }}"{{ if $active }} aria-current="page"{{ end }} title="{{ .Name }}"><span class="nav-wide">{{ .Name }}</span><span class="nav-short">{{ .Params.short | default .Name }}</span></a>
             {{ end }}
           </nav>
         </header>

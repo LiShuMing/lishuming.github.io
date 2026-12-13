@@ -1,0 +1,42 @@
+{{ define "main" }}
+{{ $figures := slice }}
+{{ $sources := newScratch }}
+{{ $views := partialCached "diagram-views.html" . }}
+{{ range where site.RegularPages.ByDate.Reverse "Section" "posts" }}
+  {{ $post := . }}
+  {{ range findRESubmatch `<img src="(/images/[^"]+\.svg)" alt="([^"]*)"` .Content }}
+    {{ $src := index . 1 }}
+    {{ $view := index $views $src }}
+    {{ $interactive := ne $view nil }}
+    {{ if or $interactive (hasPrefix $src "/images/diagrams/") }}
+      {{ if not ($sources.Get $src) }}
+        {{ $figures = $figures | append (dict "src" $src "title" (htmlUnescape (index . 2)) "view" $view "interactive" $interactive) }}
+      {{ end }}
+      {{ $sources.Add $src (slice $post) }}
+    {{ end }}
+  {{ end }}
+{{ end }}
+<header class="index-header">
+  <h1>{{ .Title }}</h1><span>{{ len $figures }} 幅</span>
+  <input class="term-search" type="search" hidden placeholder="搜索图解或文章…" aria-label="搜索图解或文章" aria-controls="terms">
+</header>
+<div class="atlas" id="terms">
+  {{ range sort $figures "interactive" "desc" }}
+    {{ $posts := $sources.Get .src | uniq }}
+    <figure class="atlas-entry" data-search="{{ .title }}{{ range $posts }} {{ .Title }}{{ end }}">
+      <a class="atlas-picture" href="{{ .src }}"><img src="{{ .src }}" loading="lazy" alt="{{ .title }}"></a>
+      <figcaption>
+        {{ .title }}
+        <div class="project-links">
+          {{ range $i, $post := $posts }}
+            <a href="{{ .RelPermalink }}" title="{{ .Title }}">阅读原文{{ if gt (len $posts) 1 }} {{ add $i 1 }}{{ end }} →</a>
+          {{ end }}
+          {{ if .interactive }}<a href="{{ .view }}">交互视图 ↗</a>{{ end }}
+        </div>
+      </figcaption>
+    </figure>
+  {{ end }}
+</div>
+{{ partial "index-search.html" (dict "limit" 12 "label" "图解") }}
+{{ partial "reader.html" . }}
+{{ end }}

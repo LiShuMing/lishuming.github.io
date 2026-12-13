@@ -1,0 +1,9 @@
+{{- $views := dict -}}
+{{- range readDir "static/diagrams" -}}
+  {{- if eq (path.Ext .Name) ".html" -}}
+    {{- $image := printf "/images/diagrams/%s.svg" (path.BaseName .Name) -}}
+    {{- if eq .Name "bubblewrap-startup.html" }}{{ $image = "/images/bubblewrap-lifecycle.svg" }}{{ end -}}
+    {{- $views = merge $views (dict $image (printf "/diagrams/%s" .Name)) -}}
+  {{- end -}}
+{{- end -}}
+{{- return $views -}}

@@ -1,0 +1,22 @@
+{{ define "main" }}
+{{ if eq .Kind "term" }}
+  {{ partial "term-list.html" . }}
+{{ else }}
+  {{ $tags := eq .Data.Plural "tags" }}
+  {{ $terms := .Data.Terms.ByCount }}
+  {{ $label := cond $tags "标签" "分类" }}
+  <header class="index-header">
+    <h1>{{ $label }}</h1>
+    <span>{{ len $terms }} 个{{ $label }}</span>
+    <input class="term-search" hidden type="search" aria-label="搜索{{ $label }}" placeholder="搜索{{ $label }}…" aria-controls="terms">
+  </header>
+  <div id="terms" class="term-grid{{ if $tags }} term-grid--tags{{ end }}">
+    {{ range $terms }}
+    <a class="term-link" href="{{ .Page.RelPermalink }}" data-search="{{ .Page.Title }}">
+      <span>{{ .Page.Title }}</span><span class="term-count">{{ .Count }}</span>
+    </a>
+    {{ end }}
+  </div>
+  {{ partial "index-search.html" (dict "limit" (cond $tags 36 (len $terms)) "label" $label) }}
+{{ end }}
+{{ end }}

@@ -1,0 +1,40 @@
+{{ define "main" }}
+{{ $projects := .RegularPages.ByWeight }}
+<header class="index-header">
+  <h1>{{ .Title }}</h1>
+  <span>{{ len $projects }} 个项目</span>
+</header>
+{{ .Content }}
+<section class="project-index" aria-label="个人项目列表">
+  <div class="project-labels" aria-hidden="true"><span>项目</span><span>项目简介与定位</span><span>最近进展</span></div>
+  {{ range $projects }}
+  <article class="project-row">
+    <h2>
+      <a href="{{ .RelPermalink }}">{{ .Title }}</a>
+      <small>{{ .Params.topic | default .Params.category }}</small>
+    </h2>
+    <details>
+      <summary>
+        <span class="project-intro">
+          {{ .Params.positioning | default .Params.tagline }}
+          {{ with .Params.feature }}<small>{{ . }}</small>{{ end }}
+        </span>
+        <span class="project-date">
+          <span class="sr-only">{{ .Title }} 最近进展</span>
+          {{ with .Params.releases }}{{ $latest := index . 0 }}<time datetime="{{ $latest.date }}">{{ $latest.date }}</time>{{ else }}概览{{ end }}
+        </span>
+      </summary>
+      <div class="project-preview">
+        {{ with .Params.releases }}<p>{{ (index . 0).summary }}</p>{{ end }}
+        {{ with .Params.highlights }}<ul>{{ range . }}<li>{{ . }}</li>{{ end }}</ul>{{ end }}
+        <div class="project-links">
+          <a href="{{ .RelPermalink }}">查看 {{ .Title }} →</a>
+          {{ if .Params.releases }}<a href="{{ .RelPermalink }}#release-notes">更新日志</a>{{ end }}
+          {{ with .Params.repo }}<a href="{{ . }}" target="_blank" rel="noopener noreferrer">GitHub ↗</a>{{ end }}
+        </div>
+      </div>
+    </details>
+  </article>
+  {{ end }}
+</section>
+{{ end }}

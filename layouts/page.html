@@ -45,27 +45,24 @@
     <section class="post">
     {{ .Content }}
     </section>
+    {{ if eq .Section "posts" }}
+      {{ $article := .RelPermalink }}
+      {{ with site.GetPage "/projects" }}
+        {{ range .RegularPages.ByWeight }}
+          {{ $project := . }}
+          {{ range .Params.related_posts }}
+            {{ if eq (relref $project .path) $article }}
+              <aside class="related-project">
+                <a href="{{ $project.RelPermalink }}">相关项目 · {{ $project.Title }} →</a>
+                <span>{{ $project.Params.question | default $project.Params.tagline }}</span>
+              </aside>
+            {{ end }}
+          {{ end }}
+        {{ end }}
+      {{ end }}
+    {{ end }}
   </div>
 </div>
 
-<script type="text/javascript">
-(function() {
-  var tocDetails = document.querySelector('.post-toc details');
-  var compactToc = window.matchMedia('(max-width: 65rem)');
-  if (tocDetails && compactToc.matches) {
-    tocDetails.removeAttribute('open');
-  }
-
-  if (tocDetails) {
-    var tocLinks = tocDetails.querySelectorAll('a');
-    for (var i = 0; i < tocLinks.length; i++) {
-      tocLinks[i].addEventListener('click', function() {
-        if (compactToc.matches) {
-          tocDetails.removeAttribute('open');
-        }
-      });
-    }
-  }
-})();
-</script>
+{{ partial "reader.html" . }}
 {{ end }}

@@ -1,5 +1,5 @@
 baseURL = 'https://lishuming.github.io/'
-languageCode = 'zh-CN'
+locale = 'zh-CN'
 title = 'Vipassana'
 author = 'LiShuMing'
 description = '源码、实验与随笔'
@@ -12,18 +12,27 @@ theme = 'aphasia'
 [menu]
   [[menu.main]]
     name = 'HOME'
+    params = { short = '首页' }
     url = '/'
     weight = 10
   [[menu.main]]
     name = 'CATEGORIES'
+    params = { short = '分类' }
     url = '/categories/'
     weight = 20
   [[menu.main]]
     name = 'TAGS'
+    params = { short = '标签' }
     url = '/tags/'
     weight = 30
   [[menu.main]]
+    name = 'PROJECTS'
+    params = { short = '项目' }
+    url = '/projects/'
+    weight = 40
+  [[menu.main]]
     name = 'ABOUT'
+    params = { short = '关于' }
     url = '/about/'
     weight = 50
   [[menu.main]]
