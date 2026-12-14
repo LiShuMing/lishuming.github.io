@@ -2,7 +2,7 @@
 title: "Xlab"
 weight: 10
 date: 2026-12-12
-lastmod: 2026-12-12
+lastmod: 2026-12-14
 description: "个人多语言系统编程、数据库内核、底层性能与 AI 工程机制实验总库。"
 topic: "系统实验"
 question: "多个线程同时计数，时间花在了哪里？"
@@ -25,15 +25,18 @@ highlights:
   - "以最小可验证闭环驱动学习与写作，沉淀了本博客大量实测数据与源码剖析实验"
   - "充当个人产品孵化底座：成熟后的独立产品持续迁出至 Vela、Orion 等专用仓库"
 related_posts:
+  - title: "从 Mini-vLLM 到真实 Qwen3 GRPO 闭环：推理引擎、RLVR 融合与底层机制的三道物理边界"
+    path: "posts/2026-12-14-llm-system-serving-rlvr-and-kernel-boundaries.md"
+    note: "对应 labs/llm-system 的四层融合实验（engine / training / bridge / mechanisms）与 Apple M4 Pro 真机实测"
   - title: "可验证推理实验：SFT、GRPO 与 RLVR 演进"
     path: "posts/2026-11-13-verifiable-reasoning-lab-sft-grpo-and-rlvr-evolution.md"
-    note: "对应 labs/reasoning-lab 中的本机 LoRA、SFT 与程序奖励 GRPO 实验"
+    note: "对应 labs/llm-system/training（原 labs/reasoning-lab）中的本机 LoRA、SFT 与程序奖励 GRPO 实验"
   - title: "Linux 内核性能原语：从 rseq 到 sched_ext"
     path: "posts/2026-11-21-linux-kernel-performance-primitives-rseq-to-sched-ext.md"
     note: "对应 labs/ebpf 与 labs/linux 中的内核调度与并发机制实验"
   - title: "侵入式 C++ 缓存与 LLM KVCache 演进"
     path: "posts/2026-11-18-intrusive-cpp-cache-and-llm-kvcache-evolution.md"
-    note: "对应 labs/cache 淘汰策略与 labs/infer-engine Paged KV 实验"
+    note: "对应 labs/cache 淘汰策略与 labs/llm-system/engine（原 labs/infer-engine）Paged KV 实验"
   - title: "Ray 对象生命周期源码剖析"
     path: "posts/2026-11-10-ray-object-as-currency-source-notes.md"
     note: "对应 labs/raylab 任务调度与分布式对象流转实验"
@@ -82,7 +85,7 @@ releases:
   - `labs/slatedb-oss/`（Rust + OpenDAL 验证存算分离 LSM 的 `PutMode::Create` CAS、Writer Fencing、无状态 Reader 与 Checkpoints）。
   - `labs/ivm/`（DBSP 流代数与 SQL/Iceberg 增量验证器）、`labs/tinykv/`、`labs/query-optimizer/` 以及多数据库优化器源码分析工具。
 - **AI 推理、训练与形式化验证**：
-  - `labs/infer-engine/`（迷你 vLLM：Paged KV、Continuous Batching、Prefix Cache 与投机解码）、`labs/gpu-kernel/`（Roofline、Triton 融合算子与 CUDA Graph）、`labs/reasoning-lab/`（本机 Qwen3 LoRA/SFT/GRPO 程序奖励实验）、`labs/raylab/` 与 `labs/lab-viewer/`（基准报告可视化）。
+  - `labs/llm-system/`（一体化四层实验台：`engine/` 迷你 vLLM 含 Metal MSL/Triton PagedAttention、动态投机解码与 Sparse MoE；`training/` 本机 Qwen3 LoRA/SFT/GRPO 程序奖励闭环；`bridge/` 零拷贝接通真实 Qwen3 GRPO 组采样；`mechanisms/` FlashAttention-2、Ring/Striped Attention 与 Selective SSM 对拍）、`labs/gpu-kernel/`（Roofline、Triton 融合算子与 CUDA Graph）、`labs/raylab/` 与 `labs/lab-viewer/`（基准报告可视化）。
   - `ocaml/`（表达式解释器与常量折叠）与 `lean4/`（结构归纳与常量折叠正确性的机器检验证明）。
 
 ## 当前实现程度与边界
