@@ -1,0 +1,32 @@
+scripts:
+  setup: |
+    set -euo pipefail
+    if [ -f "$HOME/.ENVS/env.sh" ]; then
+      # shellcheck disable=SC1091
+      source "$HOME/.ENVS/env.sh"
+    fi
+
+    # Reuse shared build and package caches across worktrees (zero-copy).
+    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/cargo-target}"
+    export UV_CACHE_DIR="${UV_CACHE_DIR:-$HOME/.cache/uv}"
+    export UV_LINK_MODE="${UV_LINK_MODE:-hardlink}"
+    export GOMODCACHE="${GOMODCACHE:-${GOPATH:-$HOME/.ENVS/gopath}/pkg/mod}"
+    mkdir -p "$CARGO_TARGET_DIR" "$UV_CACHE_DIR" "$GOMODCACHE"
+
+    ROOT_DIR="${ORCA_ROOT_PATH:-${CONDUCTOR_ROOT_PATH:-}}"
+    if [ -z "$ROOT_DIR" ]; then
+      ROOT_DIR="$(git worktree list --porcelain 2>/dev/null | awk '/^worktree /{print substr($0, 10); exit}' || true)"
+    fi
+
+    if [ -n "$ROOT_DIR" ] && [ "$ROOT_DIR" != "$PWD" ]; then
+      EXCLUDE_FILE="$(git rev-parse --git-path info/exclude 2>/dev/null || true)"
+      for item in .venv venv node_modules .env .env.local .envrc; do
+        if [ -e "$ROOT_DIR/$item" ] && [ ! -e "$PWD/$item" ] && [ ! -L "$PWD/$item" ]; then
+          ln -s "$ROOT_DIR/$item" "$PWD/$item"
+          if [ -n "$EXCLUDE_FILE" ] && ! grep -qxF "$item" "$EXCLUDE_FILE" 2>/dev/null; then
+            mkdir -p "$(dirname "$EXCLUDE_FILE")"
+            printf '%s\n' "$item" >> "$EXCLUDE_FILE"
+          fi
+        fi
+      done
+    fi
