@@ -1,55 +1,91 @@
-# Blog Writing Guidelines
+# Blog Writing & Production Guidelines
 
-> **Mandatory Repository Security & Commit Identity Policy**: Always read and strictly enforce [RULES.md](RULES.md) before any Git commit, amend, history rewrite, or push.
+> **Mandatory Repository Security & Commit Identity Policy**: Always read and strictly enforce [RULES.md](RULES.md) before any Git commit, amend, history rewrite, or push. Nothing in this file or any skill may weaken `RULES.md`.
 
-## Core Philosophy: First Principles & Lucid Prose
+---
 
-Technical articles on this blog are written for curious engineers who want to truly understand *why* a system, algorithm, or bug behaves the way it does — not to read a defensive audit report or a directory listing.
+## 1. Core Philosophy: First Principles, Real Evidence & Authentic Voice
+
+Technical articles on this blog (*Vipassana* — "seeing things clearly") are written for curious systems engineers who want to understand *why* a system, algorithm, hardware boundary, or failure mode behaves the way it does — not to read a defensive audit report, a directory listing, or a paraphrased paper summary.
 
 1. **Reason from First Principles (从第一性原理出发)**
-   - Before introducing internal class names, paper acronyms, or module trees, state the fundamental tension in plain language.
-   - Ask: *If we built this in the simplest, most naive way, what would break first?* Identify the underlying physical, mathematical, or state-consistency constraint — memory/network hierarchy, combinatorial search explosion, concurrent state ownership across untrusted/async processes, or semantic edge cases (`NULL`, skew, partial failure).
-   - Let the architecture, data structure, or algorithm emerge as the inevitable answer to that constraint, so the reader understands *why it has to be designed this way* rather than memorizing *what exists*.
+   - Before introducing class names, paper acronyms, or module trees, state the fundamental tension in plain language.
+   - Ask: *If we built this in the simplest, most naive way, what physical or mathematical wall would break first?* Anchor the argument in real constraints: memory/network hierarchy, launch tax, bandwidth vs. FLOPS roofline, control-loop latency & jitter, combinatorial search explosion, concurrent state ownership, or semantic edge cases (`NULL`, skew, numerical drift, partial failure).
+   - Let the architecture, data structure, or algorithm emerge as the inevitable answer to that constraint.
 
-2. **Concrete Before Abstract (先具体场景，后抽象概念)**
-   - Walk through one concrete example — a 5-row join, a single IPC call interrupted mid-flight, a 114-character string mutating into 136 characters — before stating the general rule or invariant.
-   - Unpack dense jargon. Instead of stacking four abstract nouns in one clause (e.g., "能力可见性、服务启动和关闭态读取"), explain the actual runtime behavior in clear, everyday engineering language.
+2. **Evidence Hierarchy (四级证据金字塔)**
+   Prefer higher tiers whenever possible; never disguise a Level 4 summary as Level 1 experience:
+   - **L1 · First-Hand Empirical Proof (最高优先级)**: Reproducible experiments, cross-hardware benchmarks (e.g., Apple Silicon MPS vs. CUDA), kernel/profiler counters, or real debugging traces backed by a public lab (`xlab`, `vela`, `optd`, `orion`, `lentica`).
+   - **L2 · Pinned Source-Code Trace**: End-to-end execution/state trace anchored to exact file paths, short commit prefixes (7–8 hex chars, e.g., `` `57019a1` ``), and minimal illustrative code excerpts.
+   - **L3 · Controlled Cross-System Comparison**: Side-by-side trade-off analysis across 2–4 systems under a shared constraint ("no silver bullet, only trade-offs under explicit workload/hardware boundaries").
+   - **L4 · Unified-Model Research Synthesis**: Only publish literature surveys when organized around a unified physical, cost, or correctness model — never as a chronological conference reading log or news digest.
 
-3. **Fluent, Natural Chinese (语言通俗易懂、行文自然通畅)**
-   - Write like a senior engineer explaining a hard problem clearly to a smart colleague at a whiteboard.
-   - Connect paragraphs through genuine causal flow ("既然最朴素的做法会在 X 处卡住，最自然的想法是改成 Y；但一旦引入 Y，又会撞上 Z……"). Do not fragment arguments into isolated one-sentence paragraphs, bullet slogans, or 50+ micro-headings.
-   - Never mechanically prepend a stiff one-line thesis summary under every `###` heading, and never leave raw template labels (`主张：/ 机制：/ 适用：/ 不适用：`) in published prose.
-   - Avoid stock clichés (`不可否认`、`值得注意的是`、`双刃剑`、`注入新动能`) and overused rhetorical formulas (`真正重要的不是……而是……`、`本质上是一种……`).
+3. **Concrete Before Abstract & Fluent Natural Chinese**
+   - Walk through one concrete example (a 5-row join, a `0.49×` negative speedup from WSL2 launch tax, a 60 Hz control frame missing its deadline) before stating the general invariant.
+   - Write like a senior engineer explaining a hard problem at a whiteboard: connect paragraphs through genuine causal flow, unpack stacked abstract nouns, and preserve balanced, context-dependent trade-off judgment.
+   - Never prepend stiff one-line thesis summaries under every `###`, never leave raw template labels (`主张：/ 机制：/ 适用：/ 不适用：`), and avoid stock clichés (`不可否认`、`值得注意的是`、`双刃剑`、`注入新动能`、`真正重要的不是……而是……`、`本质上是一种……`、`总而言之`).
 
-4. **Technical Rigor Without Disclaimer Spam (严谨靠事实与机制，而非免责声明轰炸)**
-   - **Do not** append defensive caveats (`这不代表……`、`不能据此推出……`、`更不能推广到……`) at the end of every other paragraph. Readers already know a single benchmark or PoC is not a universal law.
-   - **Baseline at the end, short commit prefixes only:** Never block the opening hook with version tables, cutoff timestamps, or `源码基线说明` / `环境说明` callouts — place baseline/version/environment notes concisely at the **end** of the article. When referencing Git commits in prose or tables, use **short prefix fingerprints** (7–8 hex characters, e.g., `` `b1d73b1` ``) rather than 40-character full SHA-1 strings.
-   - When discussing boundaries and trade-offs, explain the **concrete mechanism of failure or cost** (e.g., *why* splitting a join loses money when key degrees are uniform, or *why* materializing a CTE hurts when consumer predicates are disjoint) instead of repeating generic legalistic disclaimers.
+4. **Technical Rigor Without Disclaimer Spam**
+   - Do not append defensive caveats (`这不代表……`、`不能据此推出……`、`更不能推广到……`) after every claim; instead explain the **concrete mechanism of cost or failure**.
+   - **Baseline at the end, short commit prefixes only**: Never block the opening hook with version tables, cutoff timestamps, or `源码基线说明` / `环境说明` callouts — place environment, commit baselines (7–8 hex chars), and one-line reproduction commands concisely at the **end** of the article.
 
 ---
 
-## Adapting Structure to the Genre
+## 2. Genre & Domain Patterns (Including AI Infra & Embodied AI)
 
-Choose a structure that serves the article's core question rather than forcing a uniform template:
+Adapt structure to the article's core question rather than forcing a single template:
 
+- **AI Infra / LLM Systems (推理、后训练与算子内核)**
+  Lead with a concrete hardware/numerical anomaly or physical budget (HBM bandwidth, launch tax, KV fragmentation, Train-Infer precision mismatch, Rollout vs. Trainer bottleneck). Always state hardware specs, precision (`FP32`/`BF16`/`FP16`/`FP8`), batch/context shape, and explicitly map **single-node lab insights vs. cluster-scale production gaps**.
+- **Embodied AI / Robotics Systems (具身智能与具身系统)**
+  Approach from systems, data, and control first principles rather than model-hype recaps: **dual-system frequency decoupling** (slow VLM System-2 vs. fast Action Expert System-1), **sensor-to-actuator latency & jitter budgets**, **multimodal episode Data Infra** (video GOP seek I/O, time synchronization, Lance/LeRobot/MCAP pipelines), **edge VLA inference determinism**, and **GPU-parallel physics simulation & Sim2Real controlled ablations**.
 - **Source & Architecture Analysis (源码与架构剖析)**
-  Start from the core engineering contradiction the software must solve. Trace one end-to-end lifecycle (an input message, a query plan, a memory allocation, a packet) across boundaries. Show *who owns which state* and *where failure recovery lines are drawn*, using pinned source links and focused snippets as evidence rather than cataloging every file in the repository.
-
+  Trace one end-to-end lifecycle across process/memory/network boundaries; show *who owns which state* and *where failure recovery lines are drawn*.
 - **Engineering Practice & Troubleshooting (工程实践与排障复盘)**
-  Follow the real investigative chain: the Concrete Symptom → Initial Hypothesis (and why it failed) → Controlled Isolation Experiment → Root Cause & Fix → Remaining Open Risks. Keep real observations, hashes, commands, and unverified gaps honest; never invent fake detours or measurements.
-
-- **Papers, Optimizers & Systems Research (论文精读与技术调研)**
-  Organize around a unified cost or correctness model (e.g., *where unnecessary work is generated, paid for, or deferred*), not a conference reading log. Do not bury the opening under 40 lines of retrieval-window audit tables — hook the reader on the core technical shift first, and keep bibliographic scope notes concise. When investigating how to build a new system capability, lead the reader naturally from real workflow pain → why existing tools only solve part of it → architectural trade-offs → concrete design & verification.
-
+  Follow the real investigative chain: Concrete Symptom → Initial Hypothesis (and why it failed) → Controlled Isolation Experiment → Root Cause & Fix → Remaining Open Risks. Never fabricate measurements or detours.
 - **Travel Writing & Personal Essays (游记与随笔)**
-  Let concrete memories, sensory observations, and historical context carry the narrative in the author's natural voice. Never impose engineering templates or forced philosophical morals after every stop.
+  Let concrete memories, sensory observations, and historical context carry the narrative in the author's natural voice. Never impose engineering templates or forced morals.
 
 ---
 
-## Craft, Terminology & Validation
+## 3. Hugo, Math, Taxonomy & Visual Standards
 
-- **Headings, Tables, and Visual Flowcharts:** Use headings only for meaningful turns in the argument (typically 5–10 top-level sections, not dozens of fragmented subheadings). Use tables for multi-dimensional comparisons and **visual flowcharts / architecture / lifecycle / sequence / dataflow diagrams** (generated via the local `archify` skill into standalone light-theme SVGs under `static/images/diagrams/` and optional interactive views under `static/diagrams/`, rather than wall-of-text descriptions or brittle ASCII art) whenever tracing state transitions, query/execution pipelines, memory/network hierarchies, or cross-process call chains. Never add a table or diagram that merely repeats a trivial adjacent sentence.
-- **No Visible Meta-Summaries / Prompt Blurbs:** Frontmatter `description` is reserved strictly for `<head>` SEO metadata and must never be rendered visibly as a subtitle/dek or homepage blurb, nor should article openings include meta-commentary announcing *how* the article is written (e.g., `以第一性原理串联……拆解……并提供……`). Enter the concrete technical problem directly.
-- **Terminology:** On the first appearance of a specialized concept or proper name where the English term aids clarity, include it naturally in parentheses — e.g., `因子化执行（Factorized Execution）`, `谓词下推（Predicate Pushdown）`. Keep established English project names and code identifiers as-is; do not gloss ordinary words.
-- **Factual & Link Integrity:** Preserve publication dates, URLs/slugs, series navigation links, pinned commit hashes, and real experimental conditions. Never fabricate benchmarks, code behavior, or personal experiences.
-- **Build & Render Check:** After creating or revising articles, run `hugo` to verify clean compilation and inspect the rendered HTML of changed posts (title hierarchy, TOC/anchor resolution, math/table rendering, and static asset paths).
+- **Frontmatter & URL Hygiene**:
+  - Every new post **must** define an ASCII kebab-case `slug` (avoid percent-encoded Chinese URLs), an accurate `description` (for `<head>` SEO only — never echo meta-commentary in the opening prose), `toc: true` (for technical posts), and `math: true` whenever TeX math is present.
+  - **Canonical Categories (keep taxonomy tight — target 8 core pillars)**: Prefer `AI Infra`, `具身智能`, `数据库`, `分布式系统`, `操作系统与内核`, `工程实践`, `行旅与随笔`, `归档与回顾`. Do **not** mint synonym categories (e.g., `AI 基础设施`, `AI 系统`, `Database`, `Systems`). Never change existing published URLs without preserving `aliases`.
+  - **Tags**: 3–6 reusable canonical tags per post; avoid one-off hyper-specific tags.
+  - **Titles**: Write crisp, specific titles without proliferating ad-hoc bracket prefixes; keep headings concise (typically 5–9 `##` sections, avoiding 35+ micro-headings).
+- **MathJax & Goldmark Strict Contract**:
+  - `hugo.toml` and `layouts/_partials/math.html` **only** enable inline `\(...\)` and display `$$...$$` / `\[...\]`.
+  - **NEVER write single-dollar `$...$` inline math** — Goldmark does not pass it through (corrupting `_` into `<em>`) and MathJax does not render it.
+- **Visual Diagrams & Quantitative Data Charts**:
+  - **No ASCII box-drawing diagrams** in published technical posts.
+  - **All article SVGs** must live under `static/images/diagrams/<domain>-<slug>.svg` so `/atlas/` indexes them automatically. Flagship interactive HTML views live under `static/diagrams/<same-stem>.html` (auto-linked by `layouts/_partials/diagram-views.html`).
+  - **Choose the right visual tool** (see `.agents/skills/blog-viz/SKILL.md`):
+    - **Archify v3.2** (`archify` skill) → interactive architecture, sequence, dataflow, lifecycle, waterfall HTML + light-theme SVG export.
+    - **D2 / Graphviz `dot`** (`report-viz` skill) → crisp static system diagrams, DAGs, query plans, state machines (`resvg --zoom 2 --font-family "Noto Sans SC"` for raster inspection).
+    - **`matplotlib` / `seaborn`** (`report-viz` skill) → **real quantitative benchmark charts** (Roofline, latency-throughput Pareto, P99 tail distributions, RLVR/Sim2Real curves) whenever an empirical post presents multi-point measured series.
+    - **`image-generator` subagent** → optional editorial illustrations for essays/travel or conceptual embodied scenes (never for architecture diagrams or data charts).
+- **Terminology**: On first appearance of a specialized concept where English aids precision, include it naturally in parentheses — e.g., `写时复制（Copy-on-Write, COW）`. Keep code identifiers verbatim.
+
+---
+
+## 4. Project Skills & Mandatory Pre-Publish Quality Gate
+
+This workspace provides three modular skills under `.agents/skills/` that orchestrate local machine tools (`qmd`, `zoekt`, `ast-grep`, `hyperfine`, `archify`, `report-viz`, `ce-doc-review`, `roborev`, `hugo`):
+
+- [blog-author](.agents/skills/blog-author/SKILL.md): End-to-end article research, first-principles drafting, visual production, and pre-publish validation.
+- [blog-review](.agents/skills/blog-review/SKILL.md): Four-lens adversarial review (technical accuracy, readability/voice, visual/chart audit, Hugo & security gate).
+- [blog-viz](.agents/skills/blog-viz/SKILL.md): Diagram and quantitative benchmark chart routing, theme palette, `/atlas/` wiring, and visual self-critique SOP.
+
+Before finishing any article creation or revision (and before any user-authorized commit), run:
+
+```bash
+python3 scripts/blog_lint.py --post <path/to/post.md>
+TMP_SITE=$(mktemp -d)
+hugo --minify --destination "$TMP_SITE"
+python3 scripts/blog_lint.py --site "$TMP_SITE"
+rm -rf "$TMP_SITE"
+```
+
+Verify zero `[ERROR]` findings (broken math, missing assets, broken internal links, or `RULES.md` §2 safety triggers) and inspect rendered HTML / visuals before reporting completion.

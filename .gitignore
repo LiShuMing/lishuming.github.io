@@ -28,3 +28,7 @@ tags
 /scripts/__pycache__/
 # roborev snapshots
 /.roborev/
+# Archify working artifacts
+/.archify/
+# Local private lint blocklist
+/.blog-lint-private.json
