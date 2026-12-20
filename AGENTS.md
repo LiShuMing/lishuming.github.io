@@ -50,7 +50,8 @@ Adapt structure to the article's core question rather than forcing a single temp
 
 ## 3. Hugo, Math, Taxonomy & Visual Standards
 
-- **Frontmatter & URL Hygiene**:
+- **Frontmatter, Draft Lifecycle & URL Hygiene**:
+  - **2-Tier Draft Workflow**: Keep unpolished local notes, WIP drafts with TODOs, and raw research dumps strictly inside gitignored `_drafts/` (`_drafts/wip/` and `_drafts/archive/`). Only promote sanitized, `blog_lint.py`-clean drafts into `content/posts/` (with Hugo native `draft: true` for pre-publish review, flipping to `draft: false` to publish). Never maintain a separate tracked `drafts/` directory.
   - Every new post **must** define an ASCII kebab-case `slug` (avoid percent-encoded Chinese URLs), an accurate `description` (for `<head>` SEO only — never echo meta-commentary in the opening prose), `toc: true` (for technical posts), and `math: true` whenever TeX math is present.
   - **Canonical Categories (keep taxonomy tight — target 8 core pillars)**: Prefer `AI Infra`, `具身智能`, `数据库`, `分布式系统`, `操作系统与内核`, `工程实践`, `行旅与随笔`, `归档与回顾`. Do **not** mint synonym categories (e.g., `AI 基础设施`, `AI 系统`, `Database`, `Systems`). Never change existing published URLs without preserving `aliases`.
   - **Tags**: 3–6 reusable canonical tags per post; avoid one-off hyper-specific tags.

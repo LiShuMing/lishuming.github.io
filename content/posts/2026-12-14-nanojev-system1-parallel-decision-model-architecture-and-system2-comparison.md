@@ -35,7 +35,7 @@ math: true
 
 如果最朴素地改造一个 0.6B 语言模型来做分类，大多数人的第一反应是在模型末尾接一个固定维度的分类头 `Linear(hidden, N)`。可这条路立刻就会在软件工程里撞墙：现实中的路由目标、候选动作和评估维度是**动态变化**的——今天有 4 个工具，明天新增了 2 个，迷宫里这一步有 3 个未探索方向，下一步可能只剩 2 个。固定分类头既无法处理动态候选数 \(K\)，也看不懂新选项的自然语言描述。
 
-NanoJev 的解法非常干净：把候选选项的语义直接编码进输入路径，再用一个**置换等变（Permutation-Equivariant）**的轻量决策头在候选集合上做一次交互打分。
+NanoJev 的解法非常干净：把候选选项的语义直接编码进输入路径，再用一个**置换等变（Permutation-Equivariant）**的轻量决策头在候选集合上做一次交互打分（可打开[交互式架构视图](/diagrams/ai-nanojev-parallel-decision-architecture.html)逐步查看编码、SetAttention 与原子规划闭环）。
 
 ![NanoJev 并行 System-1 决策架构与原子规划闭环](/images/diagrams/ai-nanojev-parallel-decision-architecture.svg)
 
@@ -173,7 +173,7 @@ $$\mathcal{L} = -\sum_{j=1}^{K} t_j \log \text{softmax}(z')_j$$
 
 在同一个 `xlab` 仓库里，我们还有另一套完整基于 **`Qwen3-0.6B`** 的实验台 **`labs/llm-system`**（整合了手写 Paged KV 推理引擎 `engine/`、真实模型 LoRA SFT/GRPO 后训练 `training/`、Serving×RLVR 融合桥接 `bridge/` 与底层算子微实验 `mechanisms/`）。有意思的是，`llm-system/training` 里恰好也系统地跑过三轮 **Maze 迷宫实验**（4×4 最短解 SFT、3×3 课程学习、一题多解 + GRPO），最终最好成绩却卡在 **`pass@1 = 17.25%`**（4×4 SFT 为 `16.0%`，Base 为 `0%`）。
 
-同样的 `Qwen3-0.6B` 底座、同样的迷宫题材，为什么一边 8×8 能跑出 **100%**，另一边 4×4 却卡在 **17.25%**？这两个系统到底有没有可比性？
+同样的 `Qwen3-0.6B` 底座、同样的迷宫题材，为什么一边 8×8 能跑出 **100%**，另一边 4×4 却卡在 **17.25%**？这两个系统到底有没有可比性（可打开[System-1 × System-2 混合交互视图](/diagrams/ai-system1-vs-system2-hybrid-architecture.html)查看快慢双轨分工与融合路径）？
 
 ![System-1 (NanoJev) 与 System-2 (llm-system) 双轨对照及融合路径](/images/diagrams/ai-system1-vs-system2-hybrid-architecture.svg)
 
@@ -231,8 +231,13 @@ TypeSafe AI 推出的 **Jev** 率先将“面向软件而非面向人类对话�
 把 NanoJev 完整拆解、移植、跑通 E2E 并与 `llm-system` 对拍之后，有三点思考值得沉淀为后续的工程指南：
 
 1. **别把小模型当成“缩小版聊天机器人”**：0.6B 模型在开放自回归生成里很容易同时被格式、长程记忆和幻觉拖垮；但只要把问题重塑为**校准过的局部概率直觉 + 确定性代码外壳**，它就能在普通笔记本的 24 GB 内存里以百毫秒级延迟稳定干重活。工程上真正稀缺的能力，往往不是把所有活都扔给一个超大模型，而是划清“哪里该用神经网络输出概率，哪里该用确定性数据结构兜底”的边界。
-2. **零样本排对序只是起点，域内软蒸馏与校准才是生产门票**：在我们的 `system1_router.py` 实测里，游戏权重已经能把 3 个研发场景的正确工具排到第一，却无法靠阈值可靠区分高危 PR 和 README 错别字。要让 System-1 真正接管线上分流，正确路径是直接复用 NanoJev 现成的「强模型 Teacher 软分布采样 → 软目标交叉熵 SFT → 独立校准集温度缩放」闭环，用几千条真实业务决策轨迹蒸馏出低熵、高校准的专属 0.6B 路由权重。
+2. **零样本排对序只是起点，域内软蒸馏与温度校准才是生产门票**：在我们的 `system1_router.py` 实测里，游戏权重已经能把 3 个研发场景的正确工具排到第一，却无法靠阈值可靠区分高危 PR 和 README 错别字。要让 System-1 真正接管线上分流，必须算清一笔**选择性升级（Selective Escalation）的物理延迟账**：设 System-1 单次前向耗时 \(T_{\text{sys1}}\)，慢速 System-2 推理耗时 \(T_{\text{sys2}}\)，有比例 \(r \in [0, 1]\) 的低置信样本升级给 System-2，则混合系统的期望延迟为：
+
+$$T_{\text{hybrid}} = T_{\text{sys1}} + r \cdot T_{\text{sys2}}, \qquad \text{产生净加速的必要条件：} r < 1 - \frac{T_{\text{sys1}}}{T_{\text{sys2}}}$$
+
+代入实测 4 路径耗时 \(T_{\text{sys1}} \approx 80\text{ ms}\) 与典型 \(T_{\text{sys2}} \approx 1,500\text{ ms}\)：只要经过域内 Teacher 软标签蒸馏与独立验证集上的**温度缩放（Temperature Scaling）** \(p_i(T) = \text{softmax}(z'_i / T)_i\)，把分布熵压实并让至少 `70%` 常规请求在快路径高置信放行（\(r \le 0.30\)），端到端平均延迟就能从 `1,500 ms` 压到 **`~530 ms`（`2.8×`）**，同时把真正棘手的 `30%` 灰区稳妥交给慢模型兜底；相反，若像未校准零样本那样把 `README 拼写修复` 也打成 `0.8386` 升级概率，\(r\) 会飙近 `1.0`，快路径就沦为了纯额外开销。
 3. **打通 `labs/llm-system` 与 `labs/nanojev` 的双向闭环**：这两个实验台在同一个代码库里刚好互补。下一步最具工程含金量的两件事，一是把 `llm-system/engine` 已验证的 **Paged KV + COW Fork / Radix Cache** 接入 NanoJev 的多候选并行前向，把 64 路延迟从线性 `1.29s` 压到共享前缀的亚秒级；二是做一场严格拉齐考场的对照实验——把 `llm-system` 的 `Qwen3-0.6B` 也装进 `UnifiedMazeEnv` 的单步外壳，在相同脚手架下纯测「自回归单步生成 vs 判别式 `SetAttention` 头」的延迟、碰撞率与样本效率。
+4. **从软件路由迈向具身智能的双系统同构**：跳出纯软件场景再看一层，NanoJev 展现的 **“低延迟局部直觉（System-1） + 确定性搜索/安全外壳 + 慢速深思（System-2）升级”** 恰恰与今天具身智能（Embodied AI）最前沿的**双系统 VLA 架构**（例如 5–10 Hz 的慢速视觉语言规划器配 50–200 Hz 的快速 Action Expert 动作块执行，外加确定性运动学与碰撞安全护栏）完全同构。无论是在 8×8 迷宫里避免死胡同，还是在物理世界里让机械臂稳住 100 Hz 实时控制环路，核心工程问题都是同一道：**把神经模型的概率直觉装进确定性边界与可观测延迟预算里**。
 
 ---
 

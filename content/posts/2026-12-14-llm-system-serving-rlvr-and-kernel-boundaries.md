@@ -30,7 +30,7 @@ math: true
 
 这两笔实测暴露出同一个结构性盲区：**推理引擎（Serving）如果不面对真实的后训练负载，很容易停留在“纸面机制对拍”；后训练（RLVR）如果不引入现代推理引擎的页式显存、连续批处理与定制核函数，就只能在低并发采样里白烧算力；而两者往下再挖一层，最终都要直面注意力内存墙、多卡因果负载倾斜与固定状态容量上限这三道物理边界。**
 
-于是我们把原先独立的迷你推理引擎与可验证推理实验台合并重构为 [xlab/labs/llm-system](https://github.com/LiShuMing/xlab/tree/main/labs/llm-system)，按“推理引擎（`engine/`）→ 后训练（`training/`）→ 零拷贝桥接（`bridge/`）→ 核心机制对拍（`mechanisms/`）”搭成了一套统一环境、单 `Makefile` 驱动的四层实验台。
+于是我们把原先独立的迷你推理引擎与可验证推理实验台合并重构为 [xlab/labs/llm-system](https://github.com/LiShuMing/xlab/tree/main/labs/llm-system)，按“推理引擎（`engine/`）→ 后训练（`training/`）→ 零拷贝桥接（`bridge/`）→ 核心机制对拍（`mechanisms/`）”搭成了一套统一环境、单 `Makefile` 驱动的四层实验台（可打开[交互式四层架构图](/diagrams/ai-llm-system-architecture.html)逐步查看模块边界与跨层数据流）。
 
 ![labs/llm-system 四层一体化架构](/images/diagrams/ai-llm-system-architecture.svg)
 
@@ -108,6 +108,8 @@ Paged KV 解决了显存碎片，但如果解码时还像朴素版本那样，�
 
 同一套 `model.py` 里我们还接入了 `8 Experts Top-2` 的 **Sparse MoE FFN（`656 MB` BF16）**来观察路由与内存带宽墙：在均衡路由（`uniform`）下，Batch 从 1 扩到 64，单步延迟只涨了 `1.87×`（`18.25 → 34.05 ms`），而吞吐暴涨 **`34.3×`**（`54.8 → 1879.8 tok/s`）——因为 `B=4` 起 8 个专家权重就已 100% 全部被搬进显存带宽，只有拉大 Batch 才能把权重加载成本摊薄。对比之下，热点倾斜路由（`skewed`）始终只触达 `25%` 专家，单卡 `B=64` 吞吐虽冲到 `3007.6 tok/s`，但放到多卡专家并行（EP）集群里就会瞬间酿成致命的跨卡热点失衡。
 
+把上面几组数字收拢回一条 Roofline 物理账就更透彻了：对一块体积为 \(W\) 字节的 16-bit 权重矩阵（2 字节/参数），每处理 \(B\) 个解码 Token 执行约 \(2 \cdot B \cdot (W / 2) = B \cdot W\) 次浮点运算，却必须从显存完整读一遍 \(W\) 字节权重，因此解码步的算术强度近似为 \(\text{AI} \approx B\text{ FLOPs/Byte}\)。在 `B = 1` 时，无论是 Apple M4 Pro 的统一内存带宽还是 RTX 5070 Ti 的 GDDR7 带宽，矩阵单元都远远吃不饱；**PagedAttention 核函数、Continuous Batching 与 MoE 扩批本质上都在做同一件事——把更多并发 Token 压进同一次权重/KV 搬运窗口里，强行抬高有效算术强度**。
+
 ---
 
 ## 二、打破 Serving 与 RLVR 的围墙（`bridge/`）：真实 `Qwen3-0.6B` GRPO 闭环实测
@@ -119,7 +121,7 @@ Paged KV 解决了显存碎片，但如果解码时还像朴素版本那样，�
 为此我们在 `bridge/` 中实现了两个极薄的组件：
 
 1. **`Qwen3PagedAdapter`（`qwen3_adapter.py`）**：直接包装内存里的活体 `reasoning_lab.model.Qwen3` 对象——**零权重拷贝**，直接调用其内部的 `q_norm / k_norm`、真实 `head_dim = 128`（注意 Qwen3-0.6B 的 `16 × 128 = 2048 != hidden_size = 1024`）、精确 RoPE 旋转以及 FP32 `LoRALinear` 旁路。只要 `optimizer.step()` 原地更新了 LoRA 的 `A/B` 矩阵，下一步 Rollout 立即生效。同时我们给 `forward_paged` 补上了 `last_token_indices` 切片，避免在 Prefill 阶段为整段 prompt 物化 `[seq_len, 151936]` 的超大词表投影。
-2. **`PagedRolloutEngine`（`grpo_rollout.py`）**：把多道题 × `group_size` 打包进同一个 `ContinuousBatchingEngine`，通过 **Prefix-Aware Priming**（先让首题跑完 Prefill 写入 `RadixPrefixCache`，再放行同批其余题目）、共享 Prefill + 真尾块 COW Fork、EOS 实时释放 KV，以及与 `training/` 完全兼容的 `Sample(token_ids, log_probs, finish_reason, token_seconds)` 输出接口，在每次 `optimizer.step()` 后强制调用 `invalidate_prefix_cache()` 清除旧权重产生的过期前缀 KV。
+2. **`PagedRolloutEngine`（`grpo_rollout.py`）**：把多道题 × `group_size` 打包进同一个 `ContinuousBatchingEngine`，通过 **Prefix-Aware Priming**（先让首题跑完 Prefill 写入 `RadixPrefixCache`，再放行同批其余题目）、共享 Prefill + 真尾块 COW Fork、EOS 实时释放 KV，以及与 `training/` 完全兼容的 `Sample(token_ids, log_probs, finish_reason, token_seconds)` 输出接口，在每次 `optimizer.step()` 后强制调用 `invalidate_prefix_cache()` 清除旧权重产生的过期前缀 KV（完整数据流见[交互式 GRPO Rollout 闭环视图](/diagrams/ai-llm-system-grpo-rollout-flow.html)）。
 
 ![单步 GRPO Paged Rollout 与 Train-Infer 一致性闭环](/images/diagrams/ai-llm-system-grpo-rollout-flow.svg)
 
@@ -254,6 +256,18 @@ $$l_i \leftarrow \alpha l_i + \sum P_{\text{blk}}, \quad O_i \leftarrow \alpha O
 | **RLVR 数值与早停治理** | `skip_zero_variance` + Dr. GRPO `max_tokens` + `gap/ratio_drift` 监控 + M3.2 滑窗置信度早停 | **DAPO**、**Dr. GRPO**、**DeepConf**、**TIS（Truncated Importance Sampling）** | 大规模集群在 BF16/FP8 Rollout 与 Trainer 之间普遍用 TIS 截断重要性比率防发散，并把早停与动态长度预算深度耦合进调度器 |
 | **长上下文与非二次方架构** | Ring/Striped Attention（\(P=4\)）+ Selective SSM 秩容量边界实验 | **Striped Attention**、**Mamba-2**、**Jamba**、**Qwen3-Next**、**DeepSeek NSA** | 工业界普遍走向 **Hybrid（如 3:1 或 7:1 的线性/SSM 层混排少量全注意力层）** 或原生稀疏注意力，用 \(O(1)\) 状态承接主体计算、用周期性全注意力兜住精确检索 |
 
+### 4.1 线上与实验排障速查：把症状锚回物理指标
+
+当推理服务或 RLVR 训练出现反常性能/精度退化时，沿着本文实测过的四条边界可以迅速定位根因，而不是盲调超参：
+
+| 典型异常现象 | 优先采集的诊断指标 | 第一性原理根因 | 首选工程调节手段 |
+| :--- | :--- | :--- | :--- |
+| **开启投机解码反变慢（`< 1.0×`）** | 单步 Launch Tax、Draft/Target 延迟比、平均接受长度 | 浅模型步开销被 Python/驱动发核税吃掉，违背投机速度不等式 | 压浅 Draft 层数、启用 CUDA Graph / 合并满接受步、引入熵阈值动态熔断 \(\gamma\) |
+| **混跑长 Prompt 时 Decode P99 飙升** | Prefill chunk 耗时 vs 单步调度/发核耗时 | 大 Prefill 占满单步计算槽阻塞在线 Decode（或低端切得过碎放大发核税） | 在低发核开销后端启用 Chunked Prefill，高发核开销环境放大 `budget` 或做 PD 分离 |
+| **跨题 Prefix Cache 命中率意外归零** | 首个差异 Token 位置 vs `block_size` | 动态变量写在首块边界之前，导致第 0 块哈希即失配 | 把固定系统指令与 Few-shot 前置凑满整块，或缩小 `block_size` 并启用 LFU 抗扫描污染 |
+| **RLVR 吞吐升了但准确率不涨** | 零方差死组占比、Rollout 墙钟占比、`gap_mean / gap_max` | `group_size` 过小导致大量难题全错无梯度，或 BF16 异构漂移污染重要性比率 | 把采样加速红利优先投入放大 `group_size` + `skip_zero_variance`，叠加 TIS 截断护栏 |
+| **纯线性/SSM 长文精准召回塌方** | 高熵独立键值条数 \(K\) vs 状态维度 \(N\) | 固定秩状态越过 \(K/N=1\) 信息论容量上限引发串扰覆盖 | 切换 Hybrid 周期性全注意力层，或配合外置精确检索工具兜底 |
+
 ---
 
 ## 五、把准确率、延迟与架构放在同一张账本上的四点思考
@@ -271,7 +285,7 @@ $$l_i \leftarrow \alpha l_i + \sum P_{\text{blk}}, \quad O_i \leftarrow \alpha O
 
 - **代码仓库**：[xlab/labs/llm-system](https://github.com/LiShuMing/xlab/tree/main/labs/llm-system)（目录统一提交基线 `57019a1`，本轮新增 Phase A GRPO 接入与 Phase B/C `mechanisms/` 实验均通过全量 79 项测试：`engine` 19 + `training` 50 + `ruff` + `bridge` 4 + `mechanisms` 3 + 仓库隔离守卫 3）。
 - **主力实测硬件**：Apple M4 Pro（24.0 GiB 统一内存，macOS，Python `3.11.15`，PyTorch `2.15.0` 原生 MPS + `torch.mps.compile_shader`）；跨硬件对照基线为 NVIDIA GeForce RTX 5070 Ti（`sm_120`, 15.92 GiB GDDR7, WSL2 `6.6.87`, PyTorch `2.10.0+cu128`）。
-- **关联阅读**：关于 `training/`（原 `reasoning-lab`）的判卷器形式化设计、三阶段迷宫证伪实验与 0.333 对数概率裂缝排查，详见前篇[《24GB 单机可验证推理实验台：从 Qwen3 SFT/GRPO 实测到工业级 RLVR 演进》](/2026/11/13/verifiable-reasoning-lab-sft-grpo-and-rlvr-evolution/)。
+- **关联阅读**：关于 `training/`（原 `reasoning-lab`）的判卷器形式化设计、三阶段迷宫证伪实验与 0.333 对数概率裂缝排查，详见前篇[《24GB 单机可验证推理实验台：从 Qwen3 SFT/GRPO 实测到工业级 RLVR 演进》]({{< relref "2026-11-13-verifiable-reasoning-lab-sft-grpo-and-rlvr-evolution.md" >}})；关于同底座 `Qwen3-0.6B` 零解码并行 System-1 范式对照，见[《NanoJev 并行 System-1 决策模型剖析》]({{< relref "2026-12-14-nanojev-system1-parallel-decision-model-architecture-and-system2-comparison.md" >}})；关于多级 KV Cache 与 DeepSeek 集群软硬协同，见[《侵入式 C++ 缓存与 LLM KVCache 演进》]({{< relref "2026-11-18-intrusive-cpp-cache-and-llm-kvcache-evolution.md" >}}) 与 [《解剖 DeepSeek 开源技术栈》]({{< relref "2026-11-22-deepseek-open-source-infra-and-data-infra-perspective.md" >}})。
 - **一键复现入口**（在 `labs/llm-system/` 下执行）：
   ```bash
   make setup             # 由 training/uv.lock 构建统一虚拟环境
