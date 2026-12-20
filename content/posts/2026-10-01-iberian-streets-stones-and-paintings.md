@@ -4,8 +4,7 @@ date: 2026-10-01T00:00:00+02:00
 lastmod: 2026-10-07T00:00:00+02:00
 slug: "iberian-streets-stones-and-paintings"
 categories:
-  - 行旅
-  - 随笔
+  - 行旅与随笔
 tags:
   - 里斯本
   - 马德里

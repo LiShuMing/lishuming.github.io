@@ -6,13 +6,13 @@ lastmod: 2026-11-21T00:00:00+08:00
 aliases:
   - "/2026/10/24/warp-bailian-native-direct-poc/"
 categories:
-  - AI Engineering
+  - AI Infra
 tags:
   - Warp
   - Rust
   - Terminal
   - Agent
-  - Source Code
+  - 源码分析
   - Bailian
   - DeepSeek
   - SSE

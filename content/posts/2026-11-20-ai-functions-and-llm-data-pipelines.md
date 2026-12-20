@@ -11,18 +11,13 @@ categories:
   - 分布式系统
 tags:
   - AI Functions
-  - AISQL
   - LLM
+  - 语义算子
   - Ray Data
   - Daft
   - vLLM
-  - SGLang
   - Databricks
-  - Photon
-  - Snowflake
   - StarRocks
-  - 向量化执行
-  - Runtime Filter
 description: "梳理现代 LLM 数据管线的边界与六阶段标准漏斗，剖析 AI_FILTER、AI_CLASSIFY、AI_EXTRACT 与 AI_JOIN 等语义算子的查询优化与非 SQL 底层原语，并从云原生护城河、向量化、异步流水线与 Runtime Filter 四个维度深度横评 Databricks Photon、Snowflake 与 StarRocks，给出生产选型与 2026–2028 演进判断。"
 draft: false
 toc: true

@@ -5,7 +5,7 @@ date: 2026-11-21T23:35:00+08:00
 lastmod: 2026-11-21T23:35:00+08:00
 categories:
   - AI Infra
-  - 大数据
+  - 数据库
   - 分布式系统
 tags:
   - MinHash

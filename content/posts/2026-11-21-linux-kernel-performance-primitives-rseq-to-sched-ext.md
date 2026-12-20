@@ -4,8 +4,7 @@ slug: "linux-kernel-performance-primitives-rseq-to-sched-ext"
 date: 2026-11-21T23:37:00+08:00
 lastmod: 2026-11-21T23:37:00+08:00
 categories:
-  - 系统工程
-  - 操作系统
+  - 操作系统与内核
 tags:
   - Linux
   - C++

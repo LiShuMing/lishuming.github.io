@@ -5,7 +5,6 @@ lastmod: 2026-11-19T00:00:00+08:00
 slug: "olap-hash-table-design-and-tuning"
 categories:
   - 数据库
-  - 大数据
 tags:
   - Hash Table
   - OLAP

@@ -7,21 +7,13 @@ aliases:
   - "/2026/11/19/modern-memory-allocators-and-compute-engines/"
   - "/2026/11/18/vectorized-engine-cpp-memory-and-gpu-mapping/"
 categories:
-  - 算法与数据结构
-  - 系统工程
+  - 操作系统与内核
   - 数据库
 tags:
   - C++
   - 内存分配器
-  - jemalloc
-  - tcmalloc
-  - mimalloc
-  - Velox
   - 向量化执行
-  - 无锁队列
-  - RadixSort
-  - RoaringBitmap
-  - BloomFilter
+  - Velox
   - LSM-Tree
   - 性能优化
 description: "自底向上打通资深 C++ 与计算引擎内核底座：从 ptmalloc2 到 jemalloc/tcmalloc/mimalloc 的分配器演进与 ClickHouse/Doris/StarRocks/Velox 内存治理，到 intrusive_ptr 句柄布局、内存池与两阶段多态，再到无锁队列、排序归并、无分支二分、位图、概率过滤器、存储树与扁平化字符串匹配。"

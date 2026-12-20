@@ -11,7 +11,7 @@ tags:
   - StarRocks
   - TPC-DS
   - Grouping Sets
-  - Query Optimizer
+  - 查询优化器
 description: "为什么把 WITH 子句只算一次有时反而更慢？结合 ORCA/Hologres 的 TPC-DS 实战经验与 StarRocks 的 CTE 竞价及两列 ROLLUP 下推源码，拆解分布式引擎中内联、共享与混合分组复用的真实成本账单。"
 draft: false
 toc: true

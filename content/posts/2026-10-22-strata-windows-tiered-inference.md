@@ -4,13 +4,13 @@ date: 2026-10-22T00:00:00+08:00
 lastmod: 2026-10-22T00:00:00+08:00
 slug: "strata-windows-tiered-inference"
 categories:
-  - AI 系统
+  - AI Infra
 tags:
   - Strata
   - LLM
   - MoE
   - CUDA
-  - 性能分析
+  - 性能优化
   - OpenCode
   - Benchmark
 description: "从单台工作站的显存、内存与 NVMe 物理带宽层次出发，拆解 Strata 如何在一张 16 GB 显卡与 32 GB 内存上跑通 117B MoE 模型与 64K 长上下文，并复盘 Windows 原生构建、排障、评测与 15 MiB 内存水位边界。"

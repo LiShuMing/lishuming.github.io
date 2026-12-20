@@ -10,7 +10,7 @@ tags:
   - 查询优化器
   - 执行引擎
   - 技术情报
-  - LLM Agent
+  - Agent
   - RAG
   - Benchmark
   - 实验平台

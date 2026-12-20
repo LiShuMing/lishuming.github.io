@@ -5,14 +5,14 @@ lastmod: 2026-10-28T00:00:00+08:00
 slug: "dive-bubblewrap"
 categories:
   - AI Infra
-  - 操作系统
+  - 操作系统与内核
 tags:
   - Bubblewrap
   - Linux
   - Sandbox
   - Namespace
   - Seccomp
-  - AI Agent
+  - Agent
 description: "结合 Bubblewrap 0.13.x 源码，分析声明式挂载操作、User/Mount/PID Namespace、双重 pivot_root、mount_setattr 与 openat2、Capability 收敛、进程监管、Seccomp 与安全策略边界。"
 draft: false
 toc: true

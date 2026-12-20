@@ -4,7 +4,7 @@ slug: "seekdb-ai-native-source-notes"
 date: 2026-08-26T00:00:00+08:00
 lastmod: 2026-11-12T00:00:00+08:00
 categories:
-  - Database Engineering
+  - 数据库
 tags:
   - seekdb
   - OceanBase

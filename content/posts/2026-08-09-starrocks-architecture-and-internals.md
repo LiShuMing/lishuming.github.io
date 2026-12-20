@@ -100,20 +100,7 @@ FE 与 BE/CN 的分工把全局规划和本地执行分开；部署模式改变�
 
 FE 与 BE/CN 是常驻进程。FE 管理元数据与规划，BE/CN 承接执行；Shared-Nothing 与 Shared-Data 的主要区别在数据持久化、缓存和恢复路径，不能概括为完全没有外部依赖。
 
-```text
-Shared-Nothing（存算一体）              Shared-Data（存算分离）
-┌─────────────────────┐               ┌─────────────────────┐
-│ FE：Catalog / 调度   │               │ FE：Catalog / 调度   │
-└──────────┬──────────┘               └──────────┬──────────┘
-           │                                     │
-┌──────────▼──────────┐               ┌──────────▼──────────┐
-│ BE：执行 + 存储      │               │ CN：执行 + 本地缓存  │
-│ 本地数据随节点分布   │               └──────────┬──────────┘
-└─────────────────────┘                          │
-                                     ┌──────────▼──────────┐
-                                     │ S3 / OSS / HDFS     │
-                                     └─────────────────────┘
-```
+![StarRocks Shared-Nothing 存算一体与 Shared-Data 存算分离架构对比](/images/diagrams/aug-opt-starrocks-shared-data.svg)
 
 从工程边界看，FE 更接近控制面（Control Plane），BE/CN 更接近数据面，但二者不是传统数据库中“SQL 层/存储层”的简单切分：
 
@@ -171,34 +158,11 @@ Shared-Data 下的 CN “无状态”同样是一种逻辑描述：CN 不拥有�
 
 Partition、Tablet 和 Rowset 分别承担数据划分、调度与版本数据组织的责任；混淆这些层会导致错误估计分桶、更新与合并的成本。
 
-```text
-FE 元数据层
-Table（OlapTable）
-  └── Partition（逻辑分区）
-        └── PhysicalPartition（物理分区/子分区）
-              └── MaterializedIndex（Base Index 或 Rollup Index）
-                    └── Tablet（分桶后的数据分片）
-
-BE/CN 存储层
-Tablet
-  └── Rowset（一次导入、发布或 Compaction 形成的版本数据集合）
-        └── Segment（列式文件）
-              └── Column
-                    └── Page（编码、压缩和索引的基本 I/O 单元）
-```
+![StarRocks FE 元数据层级与 BE/CN Tablet-Rowset-Segment 列存组织](/images/diagrams/aug-opt-starrocks-tablet-storage.svg)
 
 **Tablet** 是 StarRocks 最小的物理存储单元，每个 Tablet 推荐大小约 10GB，分布在不同的 BE 节点上。
 - 表可以根据partition key进行水平分区， 支持list/range分区，每个分区维护单独的Tablets；
 - 每个Partition指定bucket key，进行Hash/Random/Range打散分布，每个bucket成为tablet。
-
-```text
-Table
-  └── Range / List Partition
-        ├── Partition A ── Hash / Random / Range ──▶ Tablet 0 ──▶ Segment Files
-        │                                            Tablet 1 ──▶ Segment Files
-        └── Partition B ── Hash / Random / Range ──▶ Tablet 0 ──▶ Segment Files
-                                                     Tablet 1 ──▶ Segment Files
-```
 
 这两个层级需要分开理解。FE 中 [`OlapTable`](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/fe/fe-core/src/main/java/com/starrocks/catalog/OlapTable.java)、`Partition`、`PhysicalPartition`、`MaterializedIndex` 和抽象 `Tablet` 描述 Catalog 视角的布局；BE 中 [`Tablet`](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/be/src/storage/tablet.h)、[`Rowset`](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/be/src/storage/rowset/rowset.h) 和 [`Segment`](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/be/src/storage/rowset/segment.h) 才负责真正的版本选择与数据读取。
 
@@ -302,40 +266,9 @@ StarRocks 采用 MPP（Massively Parallel Processing）分布式执行框架。�
 - MPP执行框架能够使得单个查询请求可以充分利用所有执行节点的资源，所以单个查询的性能可以随着集群的水平扩展而不断提升。
 - FE 生成物理 Plan 后，Fragment DAG 的拓扑通常不会像完整 AQE 那样重规划；但 Runtime Filter、自适应 DOP、Spill、预聚合模式和调度状态仍会根据运行时数据变化。Fragment Instance 是 FE 向节点部署的实例粒度，BE/CN 内部真正被调度器反复执行的是 PipelineDriver；
 
-查询从 FE 规划到 BE/CN 执行的层级如下：
+查询从 FE 规划（AST → Logical/Physical Plan → Plan Fragments）到 BE/CN 通过 Exchange Shuffle 与 `PipelineDriver` 调度执行的完整链路如下（可打开[交互式执行架构图](/diagrams/aug-opt-starrocks-pipeline-execution.html)逐步查看 Fragment 与 Driver 协作）：
 
-```text
-SQL Text
-   │
-   ▼
-AST ──▶ Logical Plan ──▶ Physical Plan
-       FE：Parser / Analyzer / Transformer / CBO / Physical Rewrite
-                                      │
-                                      ▼
-                               Plan Fragments
-                                      │
-                                      ▼
-                              Fragment Instances
-                                      │
-                                      ▼
-                              Pipeline Drivers
-       BE/CN：准备 Fragment、执行 Pipeline、汇总 Profile
-```
-
-以 `SELECT count(*) FROM table GROUP BY id` 为例，Fragment 之间通过 Exchange 按 `id` Shuffle：
-
-```text
-下游 Fragment Instances                         上游 Fragment Instances
-┌────────────────────────┐                    ┌────────────────────────┐
-│ Scan ─▶ Local Agg ─▶ Sender ├── hash(id) ──▶│ Receiver ─▶ Final Agg  │
-├────────────────────────┤                    ├────────────────────────┤
-│ Scan ─▶ Local Agg ─▶ Sender ├── hash(id) ──▶│ Receiver ─▶ Final Agg  │
-├────────────────────────┤                    ├────────────────────────┤
-│ Scan ─▶ Local Agg ─▶ Sender ├── hash(id) ──▶│ Receiver ─▶ Final Agg  │
-└────────────────────────┘                    └───────────┬────────────┘
-                                                        ▼
-                                                   Result Sender
-```
+![StarRocks 查询规划、Exchange Shuffle 与 Pipeline 执行全链路](/images/diagrams/aug-opt-starrocks-pipeline-execution.svg)
 
 ### 一条 SQL 的源码调用链
 
@@ -466,20 +399,7 @@ Runtime Filter 将执行期间得到的键范围用于过滤后续输入，通�
 - BitSet Runtime Filter
     - 一种 Bloom Filter 的紧凑替代布局；当 Key 范围适合位图表示，且大小足以驻留 Cache、显著小于 Bloom Filter 时使用。
 
-Runtime Filter 的完整链路包含“计划描述、局部合并、跨节点发布、Probe 下推”四步：FE 的 `RuntimeFilterDescription` 决定 Filter ID、Build/Probe 表达式、Join 模式和 Layout；每个 Hash Join Build Driver 生成局部 Filter，`PartialRuntimeFilterMerger` 先在实例内合并；Global Filter 再发送到 FE 选定的 Merge Node；Probe 侧 `RuntimeFilterProbeCollector` 等待并把 Filter 下推到 Scan 或中间算子。
-
-```text
-Hash Join Build Drivers
-     └── Partial Filters
-              │
-              ▼
-     Instance 内合并
-              │
-        ┌─────┴──────────┐
-        │ Local RF       │ Global RF
-        ▼                ▼
-  本地 Probe/Scan   Merge Node ──广播──▶ 各 Probe Instance
-```
+Runtime Filter 的完整链路包含“计划描述、局部合并、跨节点发布、Probe 下推”四步：FE 的 `RuntimeFilterDescription` 决定 Filter ID、Build/Probe 表达式、Join 模式和 Layout；每个 Hash Join Build Driver 生成局部 Filter，`PartialRuntimeFilterMerger` 先在实例内合并——若是 Local RF 则直接下推本地 Probe/Scan，若是 Global RF 则汇聚到 FE 选定的 Merge Node 并广播至各 Probe Instance，由 `RuntimeFilterProbeCollector` 等待并下推到 Scan 或中间算子。
 
 [`RuntimeFilterLayout`](https://github.com/StarRocks/starrocks/blob/0fd27fd409f3a1ad8a4634d30baf8f22f48254f1/fe/fe-core/src/main/java/com/starrocks/planner/RuntimeFilterLayout.java) 会根据 Broadcast、Shuffle、Bucket/Colocate 以及 Pipeline 多分区模式选择 Singleton、Pipeline Shuffle、Global 1-Level/2-Level 等布局。Filter 并非越大越好：构建、合并、网络广播和 Probe 计算都有成本，所以实现中还要处理等待超时、选择率更新、Always-True 降级等问题。
 
@@ -776,21 +696,7 @@ StarRocks 不仅能高效的分析本地存储的数据，也可以作为计算�
 
 在数据湖分析场景中，StarRocks 主要负责数据的计算分析，而数据湖则主要负责数据的存储、组织和维护。使用数据湖的优势在于可以使用开放的存储格式和灵活多变的 schema 定义方式，可以让 BI/AI/Adhoc/报表等业务有统一的 single source of truth。而 StarRocks 作为数据湖的计算引擎，可以充分发挥向量化引擎和 CBO 的优势，大大提升了数据湖分析的性能。
 
-```text
-                         StarRocks
-                ┌───────────┴───────────┐
-                │                       │
-        Internal Catalog        External Catalog 1..N
-                │                       │
-             Database                 Database
-                │                       │
-          StarRocks 内表        Hive / Iceberg / Hudi / Delta 表
-                                        │
-                                        ▼
-                              外部数据湖中的开放格式数据
-
-同一条 SQL 可以跨 Catalog 访问内表与外表，完成联邦分析。
-```
+在 Catalog 组织上，StarRocks 将内置表挂在 **Internal Catalog**（`Database → StarRocks 内表`），将外部数据湖挂在 **External Catalog 1..N**（`Database → Hive / Iceberg / Hudi / Delta 外部开放格式表`）；同一条 SQL 可以跨 Catalog 访问内表与外表，直接完成联邦分析。
 
 ### Connector 如何接入统一查询引擎
 

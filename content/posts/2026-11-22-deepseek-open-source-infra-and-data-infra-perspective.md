@@ -4,7 +4,7 @@ slug: "deepseek-open-source-infra-and-data-infra-perspective"
 date: 2026-11-22T12:15:00+08:00
 lastmod: 2026-11-22T12:15:00+08:00
 categories:
-  - AI 基础设施
+  - AI Infra
   - 数据库
 tags:
   - DeepSeek

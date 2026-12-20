@@ -5,7 +5,7 @@ slug: "raft-standalone-multi-agent-engineering"
 categories:
   - 工程实践
 tags:
-  - AI Agent
+  - Agent
   - Raft
   - 本地部署
   - 源码分析

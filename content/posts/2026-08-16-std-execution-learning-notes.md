@@ -5,8 +5,8 @@ date: 2026-08-16T10:00:00+08:00
 lastmod: 2026-10-07T00:00:00+08:00
 draft: false
 categories:
-  - C++
-  - Database
+  - 操作系统与内核
+  - 数据库
 tags:
   - C++26
   - stdexec

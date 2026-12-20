@@ -2,7 +2,7 @@
 title: 灿烂人生，美如夏花
 date: 2013-12-14T00:00:00+08:00
 categories:
-  - 雕刻时光-flim
+  - 行旅与随笔
 tags:
   - films
 ---

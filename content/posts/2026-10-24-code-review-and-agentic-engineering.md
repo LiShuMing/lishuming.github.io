@@ -6,7 +6,11 @@ draft: false
 toc: true
 math: false
 categories: [工程实践]
-tags: [Code Review, 面试, AI Agent, CI]
+tags:
+  - Code Review
+  - 面试
+  - Agent
+  - CI
 description: "为什么写代码变快之后，Code Review 反而成了更紧的瓶颈？从 OLAP 数据库内核的不变量审查出发，拆解 P0–Nit 证据链、Agentic Engineering 的门禁设计、评审工具定价逻辑与 15 道深度追问。"
 aliases:
   - /2026/10/24/code-review-series-index/

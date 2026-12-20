@@ -5,12 +5,12 @@ date: 2026-11-22T09:20:00+08:00
 lastmod: 2026-11-22T09:45:00+08:00
 categories:
   - 数据库
-  - AI 基础设施
+  - AI Infra
 tags:
   - SQL
   - Python
   - Pandas
-  - Spark
+  - Apache Spark
   - MaxFrame
   - Snowflake
   - Databricks

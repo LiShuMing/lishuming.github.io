@@ -3,7 +3,7 @@ title: "【源码】OpenAI Codex：源码理解、实验与 develop 笔记"
 date: 2026-08-22T00:00:00+08:00
 lastmod: 2026-11-27T00:00:00+08:00
 categories:
-  - AI Engineering
+  - AI Infra
 tags:
   - Codex
   - Rust
@@ -11,7 +11,7 @@ tags:
   - App Server
   - TUI
   - MCP
-  - Source Code
+  - 源码分析
 description: "基于本机 WSL2 环境和 openai/codex 源码，从 CLI、App Server、codex-core、协议、沙箱与持久化出发，记录一次可复现的源码阅读、实验和 develop 思考。"
 draft: false
 toc: true

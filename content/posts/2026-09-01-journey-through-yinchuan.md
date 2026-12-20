@@ -4,8 +4,7 @@ date: 2026-09-01T00:00:00+08:00
 lastmod: 2026-10-07T00:00:00+08:00
 slug: "journey-through-yinchuan"
 categories:
-  - 行旅
-  - 历史
+  - 行旅与随笔
 tags:
   - 银川
   - 宁夏

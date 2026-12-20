@@ -23,7 +23,7 @@ tags:
   - CUDA
   - PyTorch
   - Jupyter
-  - 性能分析
+  - 性能优化
 description: "沿着连续内存与执行边界这条物理主线，从 NumPy ndarray 步长、视图拷贝与 BLAS/LLM 原型出发，脱离框架手写两层 MLP、稳定 Softmax、反向传播与有限差分梯度检查，再跨过 PCIe 总线用 CuPy 与 RawKernel 验证显式数据搬运、10,003 元素线程越界守卫与 CUDA Event 异步计时。"
 draft: false
 toc: true

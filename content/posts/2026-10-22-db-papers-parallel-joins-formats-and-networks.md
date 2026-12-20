@@ -7,7 +7,12 @@ description: "从跨 NUMA 插槽带宽塌缩、2MiB 大页 TLB 抖动、星型�
 toc: true
 math: true
 categories: ["数据库"]
-tags: ["论文精读", "并行执行", "Hash Join", "列式存储", "RDMA"]
+tags:
+  - 论文精读
+  - 执行引擎
+  - Hash Join
+  - 列式存储
+  - RDMA
 series: ["数据库经典论文精读"]
 ---
 

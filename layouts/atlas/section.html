@@ -8,7 +8,7 @@
     {{ $src := index . 1 }}
     {{ $view := index $views $src }}
     {{ $interactive := ne $view nil }}
-    {{ if or $interactive (hasPrefix $src "/images/diagrams/") }}
+    {{ if or $interactive (hasPrefix $src "/images/") }}
       {{ if not ($sources.Get $src) }}
         {{ $figures = $figures | append (dict "src" $src "title" (htmlUnescape (index . 2)) "view" $view "interactive" $interactive) }}
       {{ end }}

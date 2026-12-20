@@ -6,8 +6,8 @@ slug: "database-research-frontiers-2026"
 categories:
   - 数据库
 tags:
-  - 论文阅读
-  - 查询执行
+  - 论文精读
+  - 执行引擎
   - 查询优化器
   - 存储引擎
   - 增量计算

@@ -6,7 +6,7 @@ aliases:
 date: 2026-11-22T12:20:00+08:00
 lastmod: 2026-11-28
 categories:
-  - AI 基础设施
+  - AI Infra
   - 数据库
 tags:
   - SQL
@@ -14,7 +14,7 @@ tags:
   - 语义算子
   - 查询优化器
   - 多模态
-  - 向量检索
+  - Vector Search
   - KV Cache
   - Data Infra
 description: "从千万级非结构化文档清洗与知识入库的真实瓶颈出发，沿着“类型与逻辑代数 → 语义代价优化与 PrefixLocality 物理属性 → 异构异步执行与推理协同 → 开放表格式增量闭环”的推演路径，拆解 SQL 引擎与 LLM 运行时深度融合的内核设计。"

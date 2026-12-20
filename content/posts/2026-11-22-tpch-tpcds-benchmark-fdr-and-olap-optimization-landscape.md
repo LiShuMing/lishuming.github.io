@@ -5,8 +5,7 @@ date: 2026-11-22T18:40:00+08:00
 lastmod: 2026-11-22T18:40:00+08:00
 categories:
   - 数据库
-  - 大数据
-  - 系统架构
+  - 分布式系统
 tags:
   - TPC-H
   - TPC-DS
@@ -16,8 +15,8 @@ tags:
   - StarRocks
   - DuckDB
   - Umbra
-  - 优化器
-  - 向量化
+  - 查询优化器
+  - 向量化执行
 description: "从 2026 年 TPC-DS 100TB（MaxCompute QA 2.0、Tencent DLC）与 TPC-H 3TB/30TB（Hologres 4.1 / V1.3）公开 FDR 关键数字与 DDL 物理布局切入，横向剖析七大开源分析引擎的优化路线，并沿逻辑改写、代价优化与信息旁路传递、编码布局、执行微架构、Out-of-Core Spill 及 GPU 异构计算展开近三十年核心论文与工程脉络。"
 draft: false
 toc: true

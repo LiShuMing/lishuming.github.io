@@ -2,7 +2,7 @@
 title: 毕业即是回忆
 date: 2015-06-25T00:00:00+08:00
 categories:
-  - 自我总结-summary
+  - 归档与回顾
 tags:
   - 2015
 ---

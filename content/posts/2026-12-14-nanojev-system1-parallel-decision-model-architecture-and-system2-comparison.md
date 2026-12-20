@@ -5,7 +5,6 @@ date: 2026-12-14T14:10:00+08:00
 lastmod: 2026-12-14T14:10:00+08:00
 categories:
   - AI Infra
-  - 大模型推理
 tags:
   - NanoJev
   - System-1
@@ -15,7 +14,7 @@ tags:
   - Apple Silicon
   - GRPO
   - Prefix Cache
-  - 推理优化
+  - LLM Serving
 description: "从第一性原理拆解 NanoJev 零自回归解码并行决策架构与 SetAttention 集合头设计，记录在 Apple M4 Pro 上的跨平台适配、MPS/CPU 对拍与 Maze/Snake 闭环实测，并与同底座 Qwen3-0.6B 自回归 RLVR 系统（llm-system）做深度对照，梳理 System-1 决策模型在业界技术版图中的定位与演进方向。"
 draft: false
 toc: true
@@ -192,7 +191,9 @@ $$\mathcal{L} = -\sum_{j=1}^{K} t_j \log \text{softmax}(z')_j$$
 
 $$0.75^6 \approx 17.8\%$$
 
-这与 `llm-system/training` 实测的 **`16.0%–17.25%`** 几乎完全重合。
+这与 `llm-system/training` 实测的 **`16.0%–17.25%`** 几乎完全重合。把前文测到的线性路径耗时与这条开环指数衰减画在同一张对照图里，System-1 架构的工程瓶颈与闭环优势一目了然：
+
+![NanoJev 实测定量分析：无前缀共享的线性扩展代价与开环指数衰减 vs 闭环原子规划边界](/images/diagrams/ai-nanojev-empirical-scaling.svg)
 
 换句话说，`llm-system` 的 17.25% 并不是“框架写差了”，而是诚实暴露了**无 CoT 的 0.6B 模型在单次开环生成里做二维图搜索的容量天花板**——而且同套 `llm-system` 框架在规则可组合的 SQL 任务上直接跑到 `100%`，在 Countdown 算术推理上接入自研 `PagedRolloutEngine`（COW Fork + Metal MSL PagedAttention）后，不仅把 64 路 GRPO Rollout 提速 **`3.25×`**、峰值 KV 槽位省下 **`63.2%`**，还把同等 90 秒时间预算下的组内零方差死组率压低 `21.9pp`，`Pass@1` 推到 **`60.0%`**。
 

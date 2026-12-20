@@ -4,7 +4,7 @@ slug: "dpdk-source-notes"
 date: 2026-09-09T00:00:00+08:00
 lastmod: 2026-10-07T00:00:00+08:00
 categories:
-  - Systems
+  - 分布式系统
 tags:
   - DPDK
   - Linux

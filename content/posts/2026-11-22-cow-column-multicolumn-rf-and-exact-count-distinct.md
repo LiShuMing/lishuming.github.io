@@ -5,21 +5,14 @@ lastmod: 2026-11-22T18:10:00+08:00
 slug: "cow-column-multicolumn-rf-and-exact-count-distinct"
 categories:
   - 数据库
-  - 大数据
 tags:
   - 执行引擎
   - Copy-on-Write
   - Runtime Filter
-  - Count Distinct
   - StarRocks
-  - Apache Doris
   - ClickHouse
   - DuckDB
   - Velox
-  - Trino
-  - Snowflake
-  - Databricks
-  - BigQuery
 description: "结合 StarRocks BE/FE 源码与生产缺陷复盘，并横向对照 ClickHouse、Doris、DuckDB、Velox、Trino、Snowflake、Databricks Photon、BigQuery 与学术界 Predicate Transfer，深入剖析执行引擎中 COW Column 内存所有权、多列全局 Runtime Filter 跨 Exchange 路由下推，以及大规模分布式精确 COUNT(DISTINCT) 的多阶段拓扑与抗倾斜设计。"
 draft: false
 toc: true

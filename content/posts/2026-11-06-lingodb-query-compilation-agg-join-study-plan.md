@@ -9,7 +9,7 @@ tags:
   - LingoDB
   - MLIR
   - LLVM
-  - Query Optimizer
+  - 查询优化器
   - Hash Join
   - Aggregation
 description: "通过一条具体 Join+聚合 SQL 的 56 份 MLIR 编译快照与 TPC-H SF1 实测，拆解 LingoDB 如何把关系算子逐层降低为查询专用机器码，对比 PostgreSQL/StarRocks 执行边界，并剖析编译耗时与运行收益的工程权衡。"

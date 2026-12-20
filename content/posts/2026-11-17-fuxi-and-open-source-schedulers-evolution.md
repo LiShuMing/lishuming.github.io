@@ -11,7 +11,7 @@ tags:
   - YARN
   - Kubernetes
   - Flink
-  - Spark
+  - Apache Spark
   - Ray
   - 资源调度
 description: "以 VLDB 2014 Fuxi 论文中的增量资源管理协议、Hard/Soft State 分离与 JobMaster 透明容错为坐标，对照剖析 Apache YARN 3.x、Kubernetes（KEP-1287、Volcano、YuniKorn、Kueue、Koordinator）以及 Flink、Spark、Ray 引擎内调度器的演进路径与底层取舍。"

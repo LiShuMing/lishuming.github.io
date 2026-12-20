@@ -3,7 +3,7 @@ title: "一次 API Key 复制异常，如何追到 Windows 剪贴板劫持与持
 slug: "windows-clipboard-hijacking-retrospective"
 date: 2026-10-22T21:22:00+08:00
 categories:
-  - Engineering Practice
+  - 工程实践
 tags:
   - Windows
   - Security

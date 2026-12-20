@@ -2,7 +2,7 @@
 title: Jekyll和Github创建小站之心得
 date: 2013-12-12T00:00:00+08:00
 categories:
-  - 极客生活-Geek
+  - 归档与回顾
 tags:
   - blog
 ---

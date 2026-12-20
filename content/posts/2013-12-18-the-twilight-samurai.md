@@ -2,7 +2,7 @@
 title: 理想的田园牧歌，黄昏的清兵卫
 date: 2013-12-18T00:00:00+08:00
 categories:
-  - 荒唐世界-book
+  - 行旅与随笔
 tags:
   - films
 ---

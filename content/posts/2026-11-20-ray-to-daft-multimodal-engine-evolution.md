@@ -6,7 +6,6 @@ slug: "ray-to-daft-multimodal-engine-evolution"
 categories:
   - 分布式系统
   - 数据库
-  - 大数据
 tags:
   - Ray
   - Ray Data

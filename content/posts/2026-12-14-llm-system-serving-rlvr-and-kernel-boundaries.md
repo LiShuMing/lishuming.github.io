@@ -46,13 +46,13 @@ math: true
 
 ### 1.1 KV Cache 演进：从 `torch.cat` 拷贝，到页式池化与真尾块 COW
 
-最朴素的解码实现每吐一个新 token 就对所有层做一次 `torch.cat([past_k, k_new], dim=2)`。随着序列变长，这种写法会触发 $O(L^2)$ 级别的显存重分配与整段拷贝。第一步改造是 `StaticKVCache`：预分配 `[B, KVH, max_len, D]` 定长缓冲，每步只做原地切片写入。
+最朴素的解码实现每吐一个新 token 就对所有层做一次 `torch.cat([past_k, k_new], dim=2)`。随着序列变长，这种写法会触发 \(O(L^2)\) 级别的显存重分配与整段拷贝。第一步改造是 `StaticKVCache`：预分配 `[B, KVH, max_len, D]` 定长缓冲，每步只做原地切片写入。
 
 但对照实测马上给出了第一条反直觉经验：在短上下文（Prompt=256, Gen=128）的 `0.6B BF16` 模型上，RTX 5070 Ti WSL2 跑 `StaticKVCache` 的中位单步解码延迟（ITL）是 `45.78 ms`，而在原生 Metal 无虚拟化转发税的 Apple M4 Pro 上，同样模型一步仅 **`6.94 ms`（`139.8 tok/s`，快了 `6.6×`）**。`StaticKVCache` 真正的工程价值不在于短序列上省几微秒拷贝，而在于**固定显存地址——它是 `CUDA Graph` 捕获与静态调度图成立的前提**。
 
 预分配定长槽位很快又会撞上第二堵墙：内部碎片。给定 `8,192` 个 token 的总 KV 预算、最大长度 `max_len = 1024`，`StaticKVCache` 只能按最坏长度硬切给 **8 条并发请求**，实际平均长度只有一百多 token，显存浪费率高达 **`89.0%`**。引入固定页大小 `block_size = 16` 的 `PagedKVCache` 与引用计数块管理器（`BlockManager`）后，同一份显存预算下的并发数直接跳到 **38 条（`4.75×`）**，内部碎片骤降至 **`1.74%`**。
 
-进一步面对 RLVR 组采样（Pass@k / GRPO，同一道题并发分叉出 $n$ 条轨迹）时，光有只读共享前缀还不够：如果 prompt 长度（例如 56 个 token）不是 `block_size = 16` 的整数倍，最后一块物理页里只填了 8 个 prompt token，剩下 8 个空槽将被 $n$ 条子轨迹各自写入不同的第 1 个生成 token。如果不做写时隔离，所有子轨迹会互相踩脏同一块物理页。
+进一步面对 RLVR 组采样（Pass@k / GRPO，同一道题并发分叉出 \(n\) 条轨迹）时，光有只读共享前缀还不够：如果 prompt 长度（例如 56 个 token）不是 `block_size = 16` 的整数倍，最后一块物理页里只填了 8 个 prompt token，剩下 8 个空槽将被 \(n\) 条子轨迹各自写入不同的第 1 个生成 token。如果不做写时隔离，所有子轨迹会互相踩脏同一块物理页。
 
 我们在 `paged_kv.py` 里实现了完整的**非整块尾部真写时复制（Copy-on-Write, COW）**：`fork_sequence` 分叉时零张量拷贝，仅复制逻辑页表并对所有块加引用计数；只有当某条轨迹真正要写入一个 `refcount > 1` 的未满尾块时，`allocate_slots_with_cow` 才动态申请新物理块、把原块内容跨层拷过去并将旧块引用计数减 1（同时在调度准入 `blocks_needed_for_append` 里提前为共享尾块预留 `+1` 块预算，防止写入中途死锁）。实测 `8 prompts × n=16`（128 路轨迹，Prompt=256, Gen=64）的 GRPO 组采样负载下，`SequenceGroup` 共享 Prefill + COW Fork 把 Prefill 计算量严格压缩 **`16.0×`**（`32,768 → 2,048` tokens），峰值 KV 块从 `320` 砍到 **`80`（`-75.0%`）**，端到端提速 **`1.27×`**。
 
@@ -66,35 +66,35 @@ math: true
 
 顺带一提抢占恢复（Recompute vs CPU Swap）的硬件差异：在离散 PCIe 显卡（RTX 5070 Ti）上，把 KV 页拷到主机内存再拷回要花 `103 ms`；而在 Apple Silicon 统一内存下，Swap-out/in 总耗时只有 `53.9 ms`（几乎腰斩），使得 Swap（`1285.6 ms`）与 Recompute（`1281.8 ms`）打成平手。
 
-### 1.3 投机解码破局：4 层浅草稿 + 熵感知动态 $\gamma$ 跑出 `2.80×`
+### 1.3 投机解码破局：4 层浅草稿 + 熵感知动态 \(\gamma\) 跑出 `2.80×`
 
 文章开头提到的 `0.49×` 投机解码负加速，背后的速度不等式非常清晰：
 
 $$\gamma T_{\text{draft}} + T_{\text{verify}}(\gamma + 1) < (1 + \mathbb{E}[\text{accept}]) \cdot T_{\text{target}}$$
 
 想要真正跑出正加速，必须同时从分子和分母动刀：
-- **把 $T_{\text{draft}}$ 压到极薄（M3.3）**：不再拿同样 24 层深的 `0.6B` 当草稿，改用 **4 层极浅草稿（`QWEN_SHALLOW_DRAFT_CONFIG`，仅 `104 MB`）**去配 24 层 `4B` 目标模型（`3170 MB`）。
-- **消除满接受时的冗余发核并按熵动态伸缩 $\gamma$（M3.1）**：当一轮草稿全部被接受时，旧实现会单独跑一次 `draft` 把最后一个草稿 token 补进 KV 再进入下一轮；我们将其合并成长度 2 的 `draft_pending_tokens = [draft_tokens[-1], bonus_token]` 塞进下一轮首步，省去一整次发核。同时在草稿每步计算分布香农熵 $H(p)$：遇到高熵分叉词（$H > 0.672$）立刻熔断停草稿，遇到低熵确定性推理段（$H < 0.1$）自动把步长从 $\gamma=4$ 拉长到 `max_gamma = 8`。
+- **把 \(T_{\text{draft}}\) 压到极薄（M3.3）**：不再拿同样 24 层深的 `0.6B` 当草稿，改用 **4 层极浅草稿（`QWEN_SHALLOW_DRAFT_CONFIG`，仅 `104 MB`）**去配 24 层 `4B` 目标模型（`3170 MB`）。
+- **消除满接受时的冗余发核并按熵动态伸缩 \(\gamma\)（M3.1）**：当一轮草稿全部被接受时，旧实现会单独跑一次 `draft` 把最后一个草稿 token 补进 KV 再进入下一轮；我们将其合并成长度 2 的 `draft_pending_tokens = [draft_tokens[-1], bonus_token]` 塞进下一轮首步，省去一整次发核。同时在草稿每步计算分布香农熵 \(H(p)\)：遇到高熵分叉词（\(H > 0.672\)）立刻熔断停草稿，遇到低熵确定性推理段（\(H < 0.1\)）自动把步长从 \(\gamma=4\) 拉长到 `max_gamma = 8`。
 
 这里也踩出了一个极有教学价值的 **16-bit 数值坑**：最初在 `bfloat16` 下用随机初始化的 4B 合成权重跑对拍时，接受率莫名其妙塌到了 `11.1%`，第 21 个 token 就和目标基准分叉了。排查后发现原因很硬核——随机权重 24 层输出的词表 top-1 与 top-2 logit 间隔局部只有 `~0.015`，而 `bfloat16` 只有 7-bit 尾数（`eps ≈ 0.0078`），导致单步解码 `T=1`（GEMV）与投机验证 `T=5`（GEMM）在 24 层累加后产生 `0.03–0.05` 的舍入差，直接翻转了贪婪 `argmax`。换成**同等 2-byte 内存带宽、但拥有 10-bit 尾数精度的 `float16`** 后，所有对比组立刻实现 **100% 逐 token 精确对拍（`parity_ok = True`）**，真实性能水落石出：
 
-| 投机解码方案（4B Target `3170 MB`，FP16，M4 Pro MPS） | 墙钟耗时 | 吞吐 | 接受率 | 平均 $\gamma$ | Target 调用 | Draft 调用 | 加速比 | 对拍 |
+| 投机解码方案（4B Target `3170 MB`，FP16，M4 Pro MPS） | 墙钟耗时 | 吞吐 | 接受率 | 平均 \(\gamma\) | Target 调用 | Draft 调用 | 加速比 | 对拍 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Target-Only（4B，64 tokens） | `1220.6 ms` | `52.4 tok/s` | — | — | `64` | `0` | `1.00×` | 基准 |
 | 24L `0.6B` Draft · 75% 对齐（48 tokens 组） | `669.4 ms` | `71.7 tok/s` | `72.9%` | `4.00` | `13` | `49` | `1.38×` | `PASS` |
 | 4L 浅草稿（`104 MB`）· 75% 对齐（48 tokens 组） | `377.0 ms` | `127.3 tok/s` | `72.9%` | `4.00` | `13` | `49` | **`2.41×`** | `PASS` |
-| 4L 浅草稿 · 80/20 CoT 固定 $\gamma=4$（64 tokens） | `581.8 ms` | `110.0 tok/s` | `59.2%` | `4.00` | `20` | `77` | `2.10×` | `PASS` |
-| **4L 浅草稿 · 80/20 CoT 动态 $\gamma \in [1, 8]$** | **`435.7 ms`** | **`146.9 tok/s`** | **`87.9%`** | **`4.46`** | **`14`** | **`59`** | **`2.80×`** | **`PASS`** |
-| 4L 浅草稿 · 0% 接受固定 $\gamma=4$ | `2221.2 ms` | `28.8 tok/s` | `0.0%` | `3.90` | `64` | `247` | `0.55×` | `PASS` |
-| **4L 浅草稿 · 0% 接受动态 $\gamma \in [1, 8]$** | **`1425.9 ms`** | **`44.9 tok/s`** | `0.0%` | **`1.00`** | `64` | **`64`（`-74.1%`）** | **`0.86×`** | **`PASS`** |
+| 4L 浅草稿 · 80/20 CoT 固定 \(\gamma=4\)（64 tokens） | `581.8 ms` | `110.0 tok/s` | `59.2%` | `4.00` | `20` | `77` | `2.10×` | `PASS` |
+| **4L 浅草稿 · 80/20 CoT 动态 \(\gamma \in [1, 8]\)** | **`435.7 ms`** | **`146.9 tok/s`** | **`87.9%`** | **`4.46`** | **`14`** | **`59`** | **`2.80×`** | **`PASS`** |
+| 4L 浅草稿 · 0% 接受固定 \(\gamma=4\) | `2221.2 ms` | `28.8 tok/s` | `0.0%` | `3.90` | `64` | `247` | `0.55×` | `PASS` |
+| **4L 浅草稿 · 0% 接受动态 \(\gamma \in [1, 8]\)** | **`1425.9 ms`** | **`44.9 tok/s`** | `0.0%` | **`1.00`** | `64` | **`64`（`-74.1%`）** | **`0.86×`** | **`PASS`** |
 
-数据把逻辑讲得明明白白：4 层浅草稿比 24 层 Draft 快 **`1.75×`**；叠加上熵感知动态 $\gamma$ 后，在 80% 低熵推理段 + 20% 高熵分支段上端到端冲到 **`2.80×`**（4B 目标调用从 64 次砍到 14 次），即便落入最坏的 0% 接受场景也能在第一步熔断，砍掉 **`74.1%`** 的无效草稿调用。
+数据把逻辑讲得明明白白：4 层浅草稿比 24 层 Draft 快 **`1.75×`**；叠加上熵感知动态 \(\gamma\) 后，在 80% 低熵推理段 + 20% 高熵分支段上端到端冲到 **`2.80×`**（4B 目标调用从 64 次砍到 14 次），即便落入最坏的 0% 接受场景也能在第一步熔断，砍掉 **`74.1%`** 的无效草稿调用。
 
 ### 1.4 零拷贝原生 Metal MSL / Triton PagedAttention 与 Sparse MoE 带宽墙
 
 Paged KV 解决了显存碎片，但如果解码时还像朴素版本那样，先用 Python 循环把每条序列散落的物理页 `gather` 拼回连续张量再调 `F.scaled_dot_product_attention`，随着 Batch 增大，逐序列搬运与串行发核会立刻吃光所有收益。
 
-我们在 `paged_attention.py` 里手写了单文件双后端 **Online-Softmax PagedAttention Decode Kernel**：CUDA 上走 `Triton`，Apple Silicon 上直接通过 `torch.mps.compile_shader` 在 Python 里即时编译原生 **Metal Shading Language（MSL）**。内核把整个 Batch 的 `(B × H)` 个查询头映射为并发 Threadgroup，每个线程组按 `block_tables[seq_id, logical_blk]` 直接跳读物理页池，在片上寄存器与 Threadgroup 共享内存里完成 GQA 分组映射、Online Softmax 归约与 $V$ 加权求和，**全程零临时张量分配、零 gather 拷贝**。
+我们在 `paged_attention.py` 里手写了单文件双后端 **Online-Softmax PagedAttention Decode Kernel**：CUDA 上走 `Triton`，Apple Silicon 上直接通过 `torch.mps.compile_shader` 在 Python 里即时编译原生 **Metal Shading Language（MSL）**。内核把整个 Batch 的 `(B × H)` 个查询头映射为并发 Threadgroup，每个线程组按 `block_tables[seq_id, logical_blk]` 直接跳读物理页池，在片上寄存器与 Threadgroup 共享内存里完成 GQA 分组映射、Online Softmax 归约与 \(V\) 加权求和，**全程零临时张量分配、零 gather 拷贝**。
 
 在 Apple M4 Pro（0.6B BF16，`ctx = 256`）上的实测极其直观：
 
@@ -114,7 +114,7 @@ Paged KV 解决了显存碎片，但如果解码时还像朴素版本那样，�
 
 引擎单测全部跑绿后，最关键的问题来了：**把它真正接到 `training/` 的真实 `Qwen3-0.6B (+ LoRA)` GRPO 训练循环里，到底能提速多少？会不会引发 Train-Infer 数值漂移？最终能不能换来更高的答题准确率？**
 
-先看 `training/` 原生 `generate_batch` 在做什么：每次只处理一道题，先把 `batch=1` 的 prompt KV 用 `.expand(group_size, ...).contiguous()` 硬复制 $G$ 份，再在 28 层里每步做 `torch.cat`。它既不能跨题做 Continuous Batching，也没法复用跨题公共前缀，更没有原生 PagedAttention 内核。
+先看 `training/` 原生 `generate_batch` 在做什么：每次只处理一道题，先把 `batch=1` 的 prompt KV 用 `.expand(group_size, ...).contiguous()` 硬复制 \(G\) 份，再在 28 层里每步做 `torch.cat`。它既不能跨题做 Continuous Batching，也没法复用跨题公共前缀，更没有原生 PagedAttention 内核。
 
 为此我们在 `bridge/` 中实现了两个极薄的组件：
 
@@ -152,6 +152,8 @@ Paged KV 解决了显存碎片，但如果解码时还像朴素版本那样，�
 2. **把速度红利换成大组探索，远比单纯多跑小步有效**：在 `G=4` 下（哪怕 `paged_g4_b4` 多跑了 `26.1%` 步数），约六成的题仍然因为全对或全错被跳过；一旦把省出来的采样预算投入到 **`group_size = 12`**，难题采出至少一条正解的概率暴涨，**零方差死组跳过率从 `60.9%` 断崖降到 `39.0%`（`-21.9pp`）**，组内优势估计方差更低，最终跑出全场最高的 **`Pass@1 = 60.0%`**（`+3.1pp` over SFT，`Pass@4 = 70.0%`）。
 3. **直面 BF16 Train-Infer Mismatch（训练-推理数值漂移）**：测试过程中我们一开始把 `max_logprob_gap` 门禁设在 `0.5`，结果 `paged_g4_b4` 在第 19 步因单个罕见尾词的 `gap_max = 0.675` 触发了门禁熔断。把三臂的漂移数据摊开对照一看非常有意思：**连原生 PyTorch 的 `naive_g4` 在 BF16 下自身也撞出了 `gap_max = 0.473`（`gap_mean = 0.0097`）**，而启用了自定义 Metal MSL PagedAttention 内核的 `paged` 组均值漂移几乎完全重合（`0.0103–0.0105`，额外引入的均值误差 `< 0.001`；而在 FP32 单测里两者的 `gap` 与 `ratio_drift` 均严格为 `0.0`）。这印证了一个关键的工业事实：**低精度下异构前向（Decode 内核 vs Training SDPA）总会在低概率尾词上出现偶发尖峰，工程上不能靠“一刀切卡单点最大值”或“盲目信任无漂移”，而需要均值监控配合截断重要性采样（TIS）或 FP32 关键路径兜底。**
 
+![labs/llm-system 真机定量实测：Metal MSL 并行扩展与 90s 等预算 GRPO 瓶颈反转](/images/diagrams/ai-llm-system-empirical-benchmarks.svg)
+
 ### 2.3 生成期置信度早停的真实帕累托前沿（Phase A4）
 
 纯引擎加速是无损的，而 M3.2 的**生成期低置信度早停**则属于“算法 × 系统”的有损剪枝。我们在 40 道真实 Countdown 开发题 × `n = 8`（320 条轨迹）上，以滑动窗口 `window = 8` 扫描了四档校准后的 top-5 均值对数概率阈值，结果呈现出一个教科书般的精度-召回权衡：
@@ -170,7 +172,7 @@ Paged KV 解决了显存碎片，但如果解码时还像朴素版本那样，�
 ## 三、往底层再追一步（`mechanisms/`）：三组 30–60 行的核心机制对拍
 
 打通了单机 Serving 与 RLVR 闭环后，还有三个绕不开的根本问题：
-1. Prefill 阶段长序列的 $O(N^2)$ 注意力矩阵是怎么从显存里彻底消失的？
+1. Prefill 阶段长序列的 \(O(N^2)\) 注意力矩阵是怎么从显存里彻底消失的？
 2. 当上下文突破单卡显存、切到多卡做序列并行时，为什么因果掩码会让一半的 GPU 闲着？
 3. 我们花这么大劲去折腾 KV Cache，能不能干脆用 Mamba 这类状态空间模型把 KV Cache 彻底消灭掉？
 
@@ -178,45 +180,45 @@ Paged KV 解决了显存碎片，但如果解码时还像朴素版本那样，�
 
 ### 3.1 FlashAttention-2 Forward：把算术强度从 `7.9` 推到 `2,048 FLOPs/Byte`
 
-我们在 `engine/` 里手写的是 Decode 阶段的 1D PagedAttention（$Q$ 只有 1 个 token，只需切 $K/V$）；而 Prefill 阶段的 FlashAttention-2 需要 **2D 分块（同时切 $Q$ 和 $K/V$）+ 因果块提前跳过**。在 `flash_attention.py` 中，我们用 30 行纯 PyTorch 显式维护每一块查询的局部最大值 $m_i$、归一化分母 $l_i$ 与输出累加器 $O_i$：
+我们在 `engine/` 里手写的是 Decode 阶段的 1D PagedAttention（\(Q\) 只有 1 个 token，只需切 \(K/V\)）；而 Prefill 阶段的 FlashAttention-2 需要 **2D 分块（同时切 \(Q\) 和 \(K/V\)）+ 因果块提前跳过**。在 `flash_attention.py` 中，我们用 30 行纯 PyTorch 显式维护每一块查询的局部最大值 \(m_i\)、归一化分母 \(l_i\) 与输出累加器 \(O_i\)：
 
 $$m_{\text{new}} = \max(m_i, m_{\text{blk}}), \quad \alpha = \exp(m_i - m_{\text{new}}), \quad P_{\text{blk}} = \exp(S_{\text{blk}} - m_{\text{new}})$$
 
 $$l_i \leftarrow \alpha l_i + \sum P_{\text{blk}}, \quad O_i \leftarrow \alpha O_i + P_{\text{blk}} V_{\text{blk}}$$
 
-随后将其翻译成 60 行原生 **Metal MSL**（把 `K_blk / V_blk` 协作加载进 Apple GPU 32 KB 的 `threadgroup` 片上 SRAM）与 60 行 **Triton** Forward 内核，以 PyTorch `_sdpa` 为真值在非块对齐的 `N = 147` 上跑通 FP32 `< 1e-5`（BF16 `< 1e-3`）精确对拍。在 Apple M4 Pro（$B=1, H=8, D=64$, Causal BF16）上扫描序列长度 $N = 512 \sim 8192$：
+随后将其翻译成 60 行原生 **Metal MSL**（把 `K_blk / V_blk` 协作加载进 Apple GPU 32 KB 的 `threadgroup` 片上 SRAM）与 60 行 **Triton** Forward 内核，以 PyTorch `_sdpa` 为真值在非块对齐的 `N = 147` 上跑通 FP32 `< 1e-5`（BF16 `< 1e-3`）精确对拍。在 Apple M4 Pro（\(B=1, H=8, D=64\), Causal BF16）上扫描序列长度 \(N = 512 \sim 8192\)：
 
-| 序列长度 $N$ | 标准 $O(N^2)$ 额外矩阵 | 标准 HBM 流量 | **Flash HBM 流量** | **HBM 压缩比** | 标准算术强度 | **Flash 算术强度** | 标量 MSL / 原生 SDPA |
+| 序列长度 \(N\) | 标准 \(O(N^2)\) 额外矩阵 | 标准 HBM 流量 | **Flash HBM 流量** | **HBM 压缩比** | 标准算术强度 | **Flash 算术强度** | 标量 MSL / 原生 SDPA |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `512` | `16 MB` | `34 MB` | `2 MB` | `17×` | `7.53` | `128 FLOPs/B` | `6.41 / 0.12 ms` |
 | `2048` | `256 MB` | `520 MB` | `8 MB` | `65×` | `7.88` | `512 FLOPs/B` | `40.28 / 0.80 ms` |
 | `4096` | `1,024 MB` | `2,064 MB` | `16 MB` | **`129×`** | `7.94` | **`1,024 FLOPs/B`** | `149.75 / 3.01 ms` |
 | `8192` | `4,096 MB` | `8,224 MB` | **`32 MB`** | **`257×`** | `7.97` | **`2,048 FLOPs/B`** | `599.59 / 11.37 ms` |
 
-数据同时揭示了 FlashAttention 真正跑得快的**两半原因**：第一半是算法上的 IO 感知——标准注意力的算术强度被锁死在 `~7.9 FLOPs/Byte`（彻底卡死在 HBM 带宽屋檐下），而 2D 分块在 `N=8192` 上把 HBM 读写压低了 **`257×`**，把算术强度直接拉进了计算受限区；第二半藏在最后一列里——我们手写的 60 行标量 Metal MSL 核虽然已经彻底消灭了 4 GB 的 $O(N^2)$ 显存分配，但耗时（`599.6 ms`）依然远慢于 Apple 原生 SDPA（`11.37 ms`），原因正是后者调用了 GPU 硬件矩阵乘单元（Apple GPU 的 `simdgroup_matrix` / NVIDIA 的 Tensor Core `mma.sync`）。**IO-Awareness 解决“搬得少”，Matrix Core 解决“算得快”，缺一不可。**
+数据同时揭示了 FlashAttention 真正跑得快的**两半原因**：第一半是算法上的 IO 感知——标准注意力的算术强度被锁死在 `~7.9 FLOPs/Byte`（彻底卡死在 HBM 带宽屋檐下），而 2D 分块在 `N=8192` 上把 HBM 读写压低了 **`257×`**，把算术强度直接拉进了计算受限区；第二半藏在最后一列里——我们手写的 60 行标量 Metal MSL 核虽然已经彻底消灭了 4 GB 的 \(O(N^2)\) 显存分配，但耗时（`599.6 ms`）依然远慢于 Apple 原生 SDPA（`11.37 ms`），原因正是后者调用了 GPU 硬件矩阵乘单元（Apple GPU 的 `simdgroup_matrix` / NVIDIA 的 Tensor Core `mma.sync`）。**IO-Awareness 解决“搬得少”，Matrix Core 解决“算得快”，缺一不可。**
 
 ### 3.2 单机 40 行 RingAttention vs Striped Attention：把 `6.95×` 负载倾斜压到 `1.01×`
 
-理解了 Online Softmax 的块归约后，多卡超长上下文并行（Context Parallelism）就变得非常透明：**RingAttention 本质上只是把 FlashAttention 的内层 $K/V$ 循环拆到了 $P$ 张卡上**——每张卡拿着自己分到的 $Q_i$，一边做局部 Online Softmax 更新 $(O_i, m_i, l_i)$，一边把当前持有的 $(K_j, V_j)$ 沿着环形拓扑顺时针传给 `(rank + 1) % P`。
+理解了 Online Softmax 的块归约后，多卡超长上下文并行（Context Parallelism）就变得非常透明：**RingAttention 本质上只是把 FlashAttention 的内层 \(K/V\) 循环拆到了 \(P\) 张卡上**——每张卡拿着自己分到的 \(Q_i\)，一边做局部 Online Softmax 更新 \((O_i, m_i, l_i)\)，一边把当前持有的 \((K_j, V_j)\) 沿着环形拓扑顺时针传给 `(rank + 1) % P`。
 
-我们在 `ring_attention.py` 中用 40 行纯 Python 单机模拟了 $P = 4$ 张卡在 `N = 512` 下的 Causal Attention：
+我们在 `ring_attention.py` 中用 40 行纯 Python 单机模拟了 \(P = 4\) 张卡在 `N = 512` 下的 Causal Attention：
 
-| 切分策略（$P=4, N=512$, Causal） | 相对全量 SDPA 最大误差 | 各卡有效计算对数（Rank 0 → 3） | 各卡活跃通信步数 | **负载不均衡比（max/min）** |
+| 切分策略（\(P=4, N=512\), Causal） | 相对全量 SDPA 最大误差 | 各卡有效计算对数（Rank 0 → 3） | 各卡活跃通信步数 | **负载不均衡比（max/min）** |
 | --- | --- | --- | --- | --- |
 | 连续切分（Contiguous Ring） | `5.0e-7` | `[8256, 24640, 41024, 57408]` | `[1, 2, 3, 4]` | **`6.953×`** |
 | **交错条纹切分（Striped Attention）** | **`6.0e-7`** | **`[32640, 32768, 32896, 33024]`** | **`[4, 4, 4, 4]`** | **`1.012×`** |
 
-看一眼有效计算对数就彻底明白了：按连续切片分给 4 张卡时，Rank 0 拿的是序列最前面的 token，在因果掩码下只能看自己那一块小三角，算完第 1 步后后面 3 步全部空转；而 Rank 3 要看前面全部历史，工作量是 Rank 0 的近 **7 倍**！把切分方式改成 **Striped Attention**——让 Rank $r$ 拿交错下标 $\{r, r+P, r+2P, \dots\}$——不需要改一丁点 Ring 通信代码，输出与全量注意力依然 `6e-7` 精确一致，四张卡的计算负载瞬间从 **`6.953×` 压平到了 `1.012×`**。
+看一眼有效计算对数就彻底明白了：按连续切片分给 4 张卡时，Rank 0 拿的是序列最前面的 token，在因果掩码下只能看自己那一块小三角，算完第 1 步后后面 3 步全部空转；而 Rank 3 要看前面全部历史，工作量是 Rank 0 的近 **7 倍**！把切分方式改成 **Striped Attention**——让 Rank \(r\) 拿交错下标 \(\{r, r+P, r+2P, \dots\}\)——不需要改一丁点 Ring 通信代码，输出与全量注意力依然 `6e-7` 精确一致，四张卡的计算负载瞬间从 **`6.953×` 压平到了 `1.012×`**。
 
 ### 3.3 40 行 Selective SSM（Mamba）与“大海捞针”的容量断崖
 
 最后一组实验（`selective_ssm.py`）直面那个最诱人的问题：既然 KV Cache 这么费显存，用 Mamba 的选择性状态空间模型（Selective SSM）彻底去掉 KV Cache 行不行？
 
-我们写了约 40 行输入依赖离散化的 S6 递推：$A = -\exp(a_{\log}) < 0$，$\Delta_t = \text{softplus}(x_t W_\Delta)$，$\bar{A}_t = \exp(\Delta_t A)$，$\bar{B}_t = \Delta_t B_t$，每步只更新固定形状 `[B, D, N]` 的隐状态 $h_t = \bar{A}_t h_{t-1} + \bar{B}_t x_t$，并输出 $y_t = \sum_n h_{t,n} C_{t,n} + D x_t$。在验证了单步流式 `.step()` 与全序列扫描误差 `< 1e-5` 后，跑出两张直击本质的实测表：
+我们写了约 40 行输入依赖离散化的 S6 递推：\(A = -\exp(a_{\log}) < 0\)，\(\Delta_t = \text{softplus}(x_t W_\Delta)\)，\(\bar{A}_t = \exp(\Delta_t A)\)，\(\bar{B}_t = \Delta_t B_t\)，每步只更新固定形状 `[B, D, N]` 的隐状态 \(h_t = \bar{A}_t h_{t-1} + \bar{B}_t x_t\)，并输出 \(y_t = \sum_n h_{t,n} C_{t,n} + D x_t\)。在验证了单步流式 `.step()` 与全序列扫描误差 `< 1e-5` 后，跑出两张直击本质的实测表：
 
-**第一张表是 SSM 的绝对爽感（$D=1024, N=16$，M4 Pro MPS）**：
+**第一张表是 SSM 的绝对爽感（\(D=1024, N=16\)，M4 Pro MPS）**：
 
-| 上下文长度 $L$ | 单层 BF16 KV Cache | 单层 FP32 SSM 状态 | 显存倍差（KV / SSM） | Attention 单步耗时 | SSM 单步耗时 |
+| 上下文长度 \(L\) | 单层 BF16 KV Cache | 单层 FP32 SSM 状态 | 显存倍差（KV / SSM） | Attention 单步耗时 | SSM 单步耗时 |
 | --- | --- | --- | --- | --- | --- |
 | `256` | `512 KB` | `64 KB` | `8×` | `0.019 ms` | `0.099 ms` |
 | `1,024` | `2,048 KB` | `64 KB` | `32×` | `0.027 ms` | `0.107 ms` |
@@ -225,9 +227,9 @@ $$l_i \leftarrow \alpha l_i + \sum P_{\text{blk}}, \quad O_i \leftarrow \alpha O
 
 长度走到 `16,384` 时，KV Cache 膨胀到了 SSM 恒定状态的 **`512×`**，而且 Attention 单步延迟暴涨 19 倍，被恒定 `~0.1 ms` 的 SSM 反超了 **`3.75×`**。
 
-**第二张表则是 SSM 的物理上限（随机 6 位验证码回忆，Associative Recall）**：假设上下文中埋入了 $K$ 组相互独立的随机 `(Key, 6位数字验证码)`，我们拿完整 KV Cache 注意力去对照一个维度为 $N$ 的固定状态压缩器（哪怕给予数学上理论最优的最小二乘秩-$N$ 写入 `pinv(K) @ V`，且不加时间衰减 $\gamma=1$）：
+**第二张表则是 SSM 的物理上限（随机 6 位验证码回忆，Associative Recall）**：假设上下文中埋入了 \(K\) 组相互独立的随机 `(Key, 6位数字验证码)`，我们拿完整 KV Cache 注意力去对照一个维度为 \(N\) 的固定状态压缩器（哪怕给予数学上理论最优的最小二乘秩-\(N\) 写入 `pinv(K) @ V`，且不加时间衰减 \(\gamma=1\)）：
 
-| 状态维度 $N$ | 随机验证码条数 $K$ | 负载因子 $K / N$ | KV Cache 精确召回 | 最优秩-$N$ 固定状态召回 | 固定状态数字 MSE |
+| 状态维度 \(N\) | 随机验证码条数 \(K\) | 负载因子 \(K / N\) | KV Cache 精确召回 | 最优秩-\(N\) 固定状态召回 | 固定状态数字 MSE |
 | --- | --- | --- | --- | --- | --- |
 | `16` | `4` | `0.25` | `100.0%` | `100.0%` | `0.0000` |
 | `16` | `16` | `1.00` | `100.0%` | `100.0%` | `0.0000` |
@@ -235,7 +237,7 @@ $$l_i \leftarrow \alpha l_i + \sum P_{\text{blk}}, \quad O_i \leftarrow \alpha O
 | `64` | `64` | `1.00` | `100.0%` | `100.0%` | `0.0000` |
 | `64` | `128` | `2.00` | `100.0%` | **`0.0%`** | `3.8808` |
 
-这条 $K/N = 1$ 的断崖不需要任何玄学解释：**一个维度固定为 $N$ 的状态矩阵最多只能无损张成 $N$ 维线性子空间；一旦上下文中出现了超过 $N$ 份高熵、不可压缩的随机键值（比如十万 token 前的一段随机 6 位验证码或一串 UUID），任何固定大小的有损状态都必然发生串扰与遗忘。** 同样是这条信息论底线，既解释了为什么纯 Mamba 在超长上下文大海捞针任务上始终打不过全注意力，也解释了为什么像 **DeepSeek-OCR** 这类把海量文本压缩进固定数量视觉 token 的方案，在概括语义时游刃有余、但面对密集随机字符与精确数字还原时会撞上同一堵有损压缩墙。
+这条 \(K/N = 1\) 的断崖不需要任何玄学解释：**一个维度固定为 \(N\) 的状态矩阵最多只能无损张成 \(N\) 维线性子空间；一旦上下文中出现了超过 \(N\) 份高熵、不可压缩的随机键值（比如十万 token 前的一段随机 6 位验证码或一串 UUID），任何固定大小的有损状态都必然发生串扰与遗忘。** 同样是这条信息论底线，既解释了为什么纯 Mamba 在超长上下文大海捞针任务上始终打不过全注意力，也解释了为什么像 **DeepSeek-OCR** 这类把海量文本压缩进固定数量视觉 token 的方案，在概括语义时游刃有余、但面对密集随机字符与精确数字还原时会撞上同一堵有损压缩墙。
 
 ---
 
@@ -247,10 +249,10 @@ $$l_i \leftarrow \alpha l_i + \sum P_{\text{blk}}, \quad O_i \leftarrow \alpha O
 | --- | --- | --- | --- |
 | **分页显存与前缀复用** | `PagedKVCache` + 尾块真 COW + `RadixPrefixCache (LFU)` + Prefix-Aware Priming | **vLLM**（PagedAttention / APC）、**SGLang**（RadixAttention + Cache-Aware Routing） | 工业界还需处理多级池化（HBM → DRAM → NVMe/RDMA，如 Mooncake / HiCache）与跨机前缀感知路由 |
 | **解码与预填充核函数** | 原生 **Metal MSL** + **Triton** PagedAttention Decode & FlashAttention-2 Forward | **FlashAttention-2/3**、**FlashInfer**、**MLA（DeepSeek）** | 生产核广泛使用 Tensor Core / `simdgroup_matrix`、异步 `TMA` 双缓冲、FP8 低精度与 Split-KV Decode 并行 |
-| **投机解码** | 4 层浅草稿 + 合并满接受批 + 熵感知动态 $\gamma$ | **EAGLE-2/3**（特征层浅草稿头 + 树状验证）、**Medusa**、**DeepSeek MTP** | 工业界把草稿做成共享主干隐藏态的轻量预测头 + Tree Attention 并行验多条分支，省去独立草稿的重复特征提取 |
+| **投机解码** | 4 层浅草稿 + 合并满接受批 + 熵感知动态 \(\gamma\) | **EAGLE-2/3**（特征层浅草稿头 + 树状验证）、**Medusa**、**DeepSeek MTP** | 工业界把草稿做成共享主干隐藏态的轻量预测头 + Tree Attention 并行验多条分支，省去独立草稿的重复特征提取 |
 | **Serving × RLVR 融合** | `Qwen3PagedAdapter` 零权重拷贝 + `PagedRolloutEngine` + `step` 后清前缀缓存 | **veRL**（3D-HybridEngine）、**OpenRLHF**、**SGLang-RL** | 单卡同进程可以直接共享活体权重；多机集群则需要 FSDP/Megatron 训练切分到 TP 推理切分的异步权重重排（Weight Resharding）与 NCCL 广播 |
 | **RLVR 数值与早停治理** | `skip_zero_variance` + Dr. GRPO `max_tokens` + `gap/ratio_drift` 监控 + M3.2 滑窗置信度早停 | **DAPO**、**Dr. GRPO**、**DeepConf**、**TIS（Truncated Importance Sampling）** | 大规模集群在 BF16/FP8 Rollout 与 Trainer 之间普遍用 TIS 截断重要性比率防发散，并把早停与动态长度预算深度耦合进调度器 |
-| **长上下文与非二次方架构** | Ring/Striped Attention（$P=4$）+ Selective SSM 秩容量边界实验 | **Striped Attention**、**Mamba-2**、**Jamba**、**Qwen3-Next**、**DeepSeek NSA** | 工业界普遍走向 **Hybrid（如 3:1 或 7:1 的线性/SSM 层混排少量全注意力层）** 或原生稀疏注意力，用 $O(1)$ 状态承接主体计算、用周期性全注意力兜住精确检索 |
+| **长上下文与非二次方架构** | Ring/Striped Attention（\(P=4\)）+ Selective SSM 秩容量边界实验 | **Striped Attention**、**Mamba-2**、**Jamba**、**Qwen3-Next**、**DeepSeek NSA** | 工业界普遍走向 **Hybrid（如 3:1 或 7:1 的线性/SSM 层混排少量全注意力层）** 或原生稀疏注意力，用 \(O(1)\) 状态承接主体计算、用周期性全注意力兜住精确检索 |
 
 ---
 
@@ -261,7 +263,7 @@ $$l_i \leftarrow \alpha l_i + \sum P_{\text{blk}}, \quad O_i \leftarrow \alpha O
 1. **准确率提升有四条正交路径，不要拿系统加速去背算法锅，也不要忽视系统对算法的反向放大。** 监督对齐（Answer-Only SFT）解决格式与基础能力；强化学习（GRPO + 程序奖励 + 死组跳过 + 去长度偏置）解决试错泛化；推理时扩展（`Pass@k` / `Maj@k` + 置信度早停）在固定权重下抬高解题上限；而推理引擎本身是无损的，但它把 Rollout 压快 `2.54×–3.25×`、把 KV 显存砍掉 `63.2%` 之后，让 `group_size` 从 4 扩到 12、让死组率直降 `21.9pp`，**最终实打实转化成了同等时间预算下更高的 `Pass@1`**。
 2. **任何脱离硬件前提的优化结论都是脆弱的。** 同样的 Chunked Prefill，在 WSL2 高发核税下让 P99 恶化，在原生 Metal 上却把 P99 砍掉 `61%`；同样的 CPU Swap，在离散 PCIe 上吃力不讨好，在 Apple Silicon 统一内存上却和 Recompute 打平；同样的 Metal MSL 零拷贝 PagedAttention，在 `B=1` 时还跑不过原生 SDPA，到了 `B=16` 才拉出 `6.27×` 的绝对优势。写基准之前先标定硬件的发核税、带宽与并发拐点，能省掉大量南辕北辙的调优。
 3. **Train-Infer Mismatch 是低精度异构算子的物理宿命，不是靠“写得更小心”就能彻底消灭的 bug。** 哪怕在同一张卡上、同一份内存权重，PyTorch 自己的 `no_grad` 解码与 `enable_grad` 重算在 BF16 下都会冒出 `0.47` 的单 token 尾差；接入定制 Metal/Triton 核后，均值误差几乎没涨（`0.0097 → 0.0104`），但单点尾差依然存在。工程上正确的姿态是**可观测 + 有护栏**（FP32 严格对拍验证逻辑零错、BF16 实训监控均值漂移与重要性比率偏移、必要时叠加 TIS 截断）。
-4. **KV Cache 的显存膨胀与 SSM 的状态遗忘，是信息论里同一枚硬币的两面。** 想无损回忆十万 token 前的随机 6 位验证码，就必须为每一个不可预测的事实付出 $O(L)$ 的索引空间；想把解码成本压回 $O(1)$，就必须接受固定维度状态在 $K > N$ 时的有损覆盖。看清这条物理边界，再去看今天行业里百花齐放的 Hybrid Attention-SSM、MLA 压缩与稀疏检索，就不会迷失在层出不穷的论文缩写里——大家本质上都是在 **“用最少的显存比特，尽可能保住最高熵的关键信息”** 这条帕累托曲线上寻找更优的折中点。
+4. **KV Cache 的显存膨胀与 SSM 的状态遗忘，是信息论里同一枚硬币的两面。** 想无损回忆十万 token 前的随机 6 位验证码，就必须为每一个不可预测的事实付出 \(O(L)\) 的索引空间；想把解码成本压回 \(O(1)\)，就必须接受固定维度状态在 \(K > N\) 时的有损覆盖。看清这条物理边界，再去看今天行业里百花齐放的 Hybrid Attention-SSM、MLA 压缩与稀疏检索，就不会迷失在层出不穷的论文缩写里——大家本质上都是在 **“用最少的显存比特，尽可能保住最高熵的关键信息”** 这条帕累托曲线上寻找更优的折中点。
 
 ---
 

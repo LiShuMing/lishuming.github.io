@@ -5,7 +5,7 @@ date: 2026-11-17T22:30:00+08:00
 lastmod: 2026-11-21T00:00:00+08:00
 categories:
   - 数据库
-  - 异构计算
+  - AI Infra
 tags:
   - GPU
   - RAPIDS cuDF

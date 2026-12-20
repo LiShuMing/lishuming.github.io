@@ -4,8 +4,7 @@ slug: "tianzhen-market-joseon-mingei-and-everyday-aesthetics"
 date: 2026-11-22T10:00:00+08:00
 lastmod: 2026-11-22T11:33:00+08:00
 categories:
-  - 随笔
-  - 历史
+  - 行旅与随笔
 tags:
   - 杭州
   - 西溪湿地

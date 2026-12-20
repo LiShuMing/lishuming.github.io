@@ -6,7 +6,7 @@ lastmod: 2026-11-21T00:00:00+08:00
 aliases:
   - "/2026/10/24/cindy-company-local-build-notes/"
 categories:
-  - AI Engineering
+  - AI Infra
 tags:
   - Cindy
   - Electron
@@ -15,7 +15,7 @@ tags:
   - Pi
   - TypeScript
   - Security
-  - Source Code
+  - 源码分析
   - Engineering Practice
 description: "从桌面多引擎 Agent 客户端的四个核心矛盾出发，拆解 Cindy 的特权隔离、两阶段输入事务、会话编排恢复与四维模型选路架构，并完整复盘基于原版主干接入公司模型网关、用启动快照门禁收敛九项后台能力及运行核验抓出三条旁路的工程实践。"
 draft: false

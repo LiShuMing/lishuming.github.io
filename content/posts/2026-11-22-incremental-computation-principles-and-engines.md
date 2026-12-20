@@ -5,7 +5,6 @@ lastmod: 2026-11-22T16:30:00+08:00
 slug: "incremental-computation-principles-and-engines"
 categories:
   - 数据库
-  - 大数据
 tags:
   - 增量计算
   - IVM

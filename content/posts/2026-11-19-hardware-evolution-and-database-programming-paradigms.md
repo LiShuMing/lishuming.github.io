@@ -9,20 +9,14 @@ aliases:
   - "/2026/08/09/modern-database-hardware/"
 categories:
   - 数据库
-  - 系统架构
+  - 分布式系统
 tags:
-  - CPU
   - GPU
-  - x86
-  - TLB
-  - THP
   - SIMD
   - RDMA
-  - DPU
-  - NVMe
   - CXL
+  - NVMe
   - LLM
-  - 云计算
   - 执行引擎
 description: "从 32GB Hash Join 的 TLB 瓶颈与全局 THP 雪崩切入，系统梳理 CPU 微架构与 Hopper/Blackwell GPU 演进、网络数据路径卸载（TCP→DPDK→RDMA→DPU）、NVMe/FDP/CXL 存储变革，以及公有云租户面临的硬件死锁与不对称吸收现实。"
 draft: false

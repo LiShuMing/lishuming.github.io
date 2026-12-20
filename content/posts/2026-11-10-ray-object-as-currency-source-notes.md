@@ -12,7 +12,7 @@ tags:
   - 调度
   - Object Store
   - GCS
-  - 源码阅读
+  - 源码分析
 description: "基于本地 Ray 源码 d3febe73 与 13 个可复现实验，追踪一次任务提交在哪里停住、对象位置由谁维护、扩容预算与需求的先后关系，再把 Ray Data 放回 Spark、Dask、Daft 与 MPP 引擎的谱系里，说明哪些经验可以迁移、哪些不能。"
 toc: true
 math: false

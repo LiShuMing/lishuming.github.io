@@ -6,19 +6,14 @@ lastmod: 2026-11-22T17:55:00+08:00
 categories:
   - 分布式系统
   - 数据库
-  - AI 基础设施
+  - AI Infra
 tags:
-  - Query Queue
-  - AutoScaling
   - 资源调度
+  - AutoScaling
   - StarRocks
-  - ClickHouse
   - Snowflake
-  - BigQuery
   - Databricks
   - Kubernetes
-  - Kueue
-  - Volcano
   - Ray
   - Daft
 description: "从生产集群中突发大 Query 拖垮高并发小查询的典型故障出发，系统剖析 StarRocks V2、ClickHouse、Trino/Velox、Snowflake QAS、BigQuery 无损抢占、Databricks IWM 以及 Ray/Daft/K8s Kueue+Volcano 的资源调度与弹性架构，归纳应对混合负载的四道纵深防线与异构演进路径。"

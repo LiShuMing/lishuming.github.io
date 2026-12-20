@@ -5,7 +5,6 @@ lastmod: 2026-10-28T00:00:00+08:00
 slug: "dive-hash-join"
 categories:
   - 数据库
-  - 大数据
 tags:
   - Hash Join
   - StarRocks

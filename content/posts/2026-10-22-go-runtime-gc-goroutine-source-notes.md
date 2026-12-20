@@ -3,14 +3,14 @@ title: "【源码】Go Runtime：从内存分配、goroutine 调度到 GC"
 slug: "go-runtime-gc-goroutine-source-notes"
 date: 2026-10-22T00:00:00+08:00
 categories:
-  - Programming Languages
+  - 操作系统与内核
 tags:
   - Go
   - Runtime
   - GC
   - Goroutine
   - Linux
-  - Source Code
+  - 源码分析
 description: "从高并发短命任务的资源矛盾出发，基于 Go 1.26.2 源码拆解逻辑处理器 P 如何串起无锁 mcache 分配、GMP 调度与阻塞 syscall 交接、Green Tea GC 局部性扫描与页归还，并用三组本机实验逐一验证。"
 draft: false
 toc: true
@@ -95,8 +95,8 @@ runtime.exitsyscall
 为了亲眼验证“唯一一个 `P` 不会被死锁在阻塞线程里”，我们在实验程序 [`main.go`](/code/go-runtime-lab/main.go) 中把 `GOMAXPROCS` 压到 `1`，用 `syscall.Pipe2` 创建裸阻塞管道描述符并直接调 `syscall.Read`（绕开 `os.File` 自动接入的 `netpoll` 路径）。让 `reader` 协程调 `LockOSThread` 把自己焊死在当前系统线程上阻塞读，另一个 `writer` 协程睡 100 ms 后写入字节 `42`：
 
 ```bash
-GO=/home/lism/work/go/bin/go
-LAB=/home/lism/work/lishuming.github.io/static/code/go-runtime-lab
+GO="$HOME/work/go/bin/go"
+LAB="$HOME/work/lishuming.github.io/static/code/go-runtime-lab"
 "$GO" build -o /tmp/go-runtime-lab "$LAB/main.go"
 GOMAXPROCS=1 GOGC=100 GOMEMLIMIT=off /tmp/go-runtime-lab \
   -mode syscall -trace /tmp/go-runtime-syscall.trace
@@ -256,7 +256,7 @@ GOMAXPROCS=2 GOGC=100 GOMEMLIMIT=off \
 3. **修改或验证 Runtime 核心协议时守住不变量**：如果要动手改 Runtime 源码，必须紧盯对应的状态机契约——动 syscall 交接先核对 `_Gsyscall`、`m.oldp` 与 `retake` 退出握手；动 Green Tea 标记先核对 `marks/scans` 位图与 span 并发所有权；动清扫先核对 `sweepgen` 奇偶代数转换，并用匹配的源码树工具链跑通针对性单测与并发压力测试：
 
 ```bash
-cd /home/lism/work/go/src
+cd "$HOME/work/go/src"
 ../bin/go test runtime -run 'Test.*(GC|Syscall|Chan)' -count=1
 ../bin/go test runtime/metrics -count=1
 ```
@@ -276,4 +276,4 @@ cd /home/lism/work/go/src
 
 ---
 
-> **源码与实验基线说明**：本文源码链接固定在上游标签 `go1.26.2`（`VERSION` 构建时间戳 `2026-03-27T21:58:29Z`，基线默认开启 `GreenTeaGC: true`）。本机验证运行于 WSL2（Linux `6.6.87.2-microsoft-standard-WSL2` `linux/amd64`，`GOROOT=/home/lism/work/go`，`GOEXPERIMENT` 为空），其中 GC 与栈根实验采用 `GOMAXPROCS=2`、`GOMEMLIMIT=off`，阻塞管道实验采用 `GOMAXPROCS=1` 配合 `LockOSThread`；本地源码树中 `proc.go`、`mgc.go`、`mgcpacer.go`、`mgcmark_greenteagc.go` 的 SHA-256 校验值均与上游 `go1.26.2` 完全一致，完整指纹与单次运行原始数据见 [`/code/go-runtime-lab/README.md`](/code/go-runtime-lab/README.md)。
+> **源码与实验基线说明**：本文源码链接固定在上游标签 `go1.26.2`（`VERSION` 构建时间戳 `2026-03-27T21:58:29Z`，基线默认开启 `GreenTeaGC: true`）。本机验证运行于 WSL2（Linux `6.6.87.2-microsoft-standard-WSL2` `linux/amd64`，`GOROOT=$HOME/work/go`，`GOEXPERIMENT` 为空），其中 GC 与栈根实验采用 `GOMAXPROCS=2`、`GOMEMLIMIT=off`，阻塞管道实验采用 `GOMAXPROCS=1` 配合 `LockOSThread`；本地源码树中 `proc.go`、`mgc.go`、`mgcpacer.go`、`mgcmark_greenteagc.go` 的 SHA-256 校验值均与上游 `go1.26.2` 完全一致，完整指纹与单次运行原始数据见 [`/code/go-runtime-lab/README.md`](/code/go-runtime-lab/README.md)。

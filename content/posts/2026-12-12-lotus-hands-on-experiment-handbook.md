@@ -24,6 +24,8 @@ math: false
 
 这份实验手册是 [【源码】解剖 LOTUS 语义算子引擎与 LLM 时代 Data Infra 范式跃迁](/2026/12/12/lotus-source-architecture-experiments-and-data-infra-evolution/) 的配套实战指南，完整沉淀了从 0 搭建可复现实验台、分层验证全部核心接口、横向评测不同档位 Qwen 模型，到在 200 万字真实长文语料上跑 4 策略压测的标准方法与排障清单。全部实验代码已收录于 [LiShuMing/lotus](https://github.com/LiShuMing/lotus) 仓库的 `labs/` 目录。
 
+![LOTUS 语义算子三阶段实战验证闭环：环境配置、Layer 0~5 探针与规模压测排障](/images/diagrams/ai-lotus-hands-on-verification-layers.svg)
+
 ---
 
 ## 一、环境准备与 OpenAI 兼容网关配置

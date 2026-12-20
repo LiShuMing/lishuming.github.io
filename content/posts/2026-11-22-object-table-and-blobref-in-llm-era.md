@@ -4,7 +4,7 @@ slug: "object-table-and-blobref-in-llm-era"
 date: 2026-11-22T16:15:00+08:00
 lastmod: 2026-11-22T16:15:00+08:00
 categories:
-  - AI 基础设施
+  - AI Infra
   - 数据库
 tags:
   - Object Table

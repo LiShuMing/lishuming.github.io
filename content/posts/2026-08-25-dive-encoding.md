@@ -5,7 +5,6 @@ lastmod: 2026-10-07T00:00:00+08:00
 slug: "dive-encoding"
 categories:
   - 数据库
-  - 大数据
 tags:
   - Column Encoding
   - Compression

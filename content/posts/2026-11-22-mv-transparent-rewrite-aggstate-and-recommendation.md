@@ -5,24 +5,15 @@ lastmod: 2026-11-22T18:45:00+08:00
 slug: "mv-transparent-rewrite-aggstate-and-recommendation"
 categories:
   - 数据库
-  - 大数据
 tags:
   - 物化视图
-  - 透明改写
-  - SPJG
+  - 查询优化器
   - AggState
-  - Iceberg
-  - TTL
-  - 物化视图推荐
   - StarRocks
   - Apache Calcite
-  - Apache Doris
   - ClickHouse
-  - BigQuery
   - Snowflake
-  - Redshift
   - Databricks
-  - MaxCompute
 description: "围绕宽表加速与 Cube 替换的真实工程张力，结合 StarRocks、Apache Calcite、Apache Doris、ClickHouse 源码及 BigQuery、Redshift、Snowflake、Databricks、MaxCompute 的云数仓实践，系统拆解 SPJG 透明改写与四类补偿机制、AggState 聚合状态组合代数、多列分区/Iceberg 变换与表达式 TTL 治理，以及基于 What-If 核验与云成本 ROI 模型的物化视图自动推荐闭环。"
 draft: false
 toc: true

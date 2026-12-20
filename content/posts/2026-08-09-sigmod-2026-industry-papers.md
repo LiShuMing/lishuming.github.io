@@ -7,7 +7,7 @@ categories:
 tags:
   - SIGMOD
   - 数据库
-  - 论文
+  - 论文精读
 description: "SIGMOD 2026 工业界 29 篇论文全景阅读笔记：从云原生分层存储、分布式 OLTP、AISQL 与学习型优化器，到弹性 Shuffle、并行共识与 Code-to-SQL 可观测闭环，拆解生产约束下的真实系统取舍。"
 draft: false
 toc: true

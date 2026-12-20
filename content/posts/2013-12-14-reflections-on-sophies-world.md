@@ -2,7 +2,7 @@
 title: 读《苏菲的世界》小感
 date: 2013-12-14T00:00:00+08:00
 categories:
-  - 荒唐世界-book
+  - 行旅与随笔
 tags:
   - books
 ---

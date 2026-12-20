@@ -4,7 +4,7 @@ date: 2026-09-10T00:00:00+08:00
 lastmod: 2026-10-07T00:00:00+08:00
 slug: "system-ai-infra-hardware-distributed-systems-2026"
 categories:
-  - 系统
+  - 分布式系统
 tags:
   - AI Infra
   - 系统架构
@@ -23,26 +23,7 @@ math: true
 
 拿今天最典型的一次混合专家模型（MoE）在线推理或分布式分析查询来说：单颗加速卡上的矩阵单元每毫秒能吞吐数万亿次低精度乘加，可在真实的墙钟时间（Wall-Clock Time）里，核心却常常在干等——自回归解码（Decode）阶段等 HBM 把历史 KV Cache 喂进寄存器；跨机专家路由（`All-to-All`）阶段等拥塞在网卡队列里的长尾分片；一旦显存水位告急触发换出（Spill），又要等慢上好几个数量级的 PCIe、CXL 或远端 NVMe-oF 把状态搬回来。
 
-当“算得有多快”彻底让位于“数据能不能按时喂到嘴边”，过去那种“上层软件只管逻辑算法、把硬件当成均质黑盒”的分层抽象就失灵了。现代系统软件正在被迫重组成一张围绕**数据位置与搬运半径**协同调度的横纵网络：
-
-```text
-Application / Agent / SQL
-          │
-          ├───────────────┬──────────────────┐
-          │               │                  │
-     Query Engine     AI Runtime       Data Runtime
-          └───────────────┴──────────────────┘
-                          │
-          Scheduler / Compiler / Memory Manager
-                          │
-        ┌─────────┬───────┼────────┬──────────┐
-        │         │       │        │          │
-       CPU       GPU    DPU/NIC   CXL       NVMe
-        │         │       │        │          │
-        └── PCIe / NVLink / Ethernet / IB ───┘
-                          │
-                   Rack / Cluster
-```
+当“算得有多快”彻底让位于“数据能不能按时喂到嘴边”，过去那种“上层软件只管逻辑算法、把硬件当成均质黑盒”的分层抽象就失灵了。现代系统软件正在被迫重组成一张围绕**数据位置与搬运半径**协同调度的横纵网络：上层的 **Query Engine、AI Runtime 与 Data Runtime** 不再各自盲跑，而是通过统一的 **Scheduler / Compiler / Memory Manager** 直接感知下方由 `CPU`、`GPU`、`DPU/NIC`、`CXL` 与 `NVMe` 通过 `PCIe / NVLink / Ethernet / InfiniBand` 互联构成的整机架拓扑。
 
 站在 2026 年的时间节点回头看，无论是芯片侧的先进封装、内存侧的 CXL 分层池化、网络侧的拓扑感知集合通信，还是运行时侧的 Prefill/Decode 分离、动态存储轮询与异构数据库计划器，本质上都是在不同的物理半径上修补同一组**带宽与延迟比值**（Bandwidth-Latency Ratio）约束。下面我们就沿着“芯片与封装 → 内存层次 → 互连网络 → 存储与内核 → AI 与数据库运行时 → 技术评估闭环”这条主线，把这幅跨层技术拼图完整串起来。
 

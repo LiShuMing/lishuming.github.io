@@ -3,7 +3,7 @@ title: std::hive 实现原理深度分析
 date: 2025-07-17T00:00:00+08:00
 lastmod: 2026-08-09T00:00:00+08:00
 categories:
-  - 技术分享-summary
+  - 工程实践
 tags:
   - C++
   - 2025
@@ -159,28 +159,9 @@ struct group
 
 ### 3.2 一次分配中的内存布局
 
-```text
-低地址
-┌──────────────────────────────┐  ◄── group->elements
-│ aligned_element_struct[0]    │
-│ aligned_element_struct[1]    │
-│ ...                          │
-│ aligned_element_struct[N-1]  │
-├──────────────────────────────┤  ◄── group->skipfield
-│ skipfield[0]                 │
-│ skipfield[1]                 │
-│ ...                          │
-│ skipfield[N-1]               │
-│ skipfield[N]                 │  额外哨兵，始终为 0
-└──────────────────────────────┘
-高地址
-```
+![std::hive Group 连续内存布局（elements + skipfield 哨兵）与侵入式空闲槽链表](/images/diagrams/sys-std-hive-group-layout-and-freelist.svg)
 
-`elements` 与 skipfield 数组来自一次 allocation，而 `group` 元数据本身是另一次 allocation。更精确地说：
-
-```text
-group 元数据 allocation ──指向──► [elements | skipfield | sentinel] allocation
-```
+如上图 A 侧所示，`elements`（`aligned_element_struct[0..N-1]`）与 `skipfield`（`skipfield[0..N-1]` 加尾哨兵 `skipfield[N] = 0`）来自一次连续内存分配，而 `group` 元数据本身是另一次 allocation（`group 元数据 allocation → [elements | skipfield | sentinel] allocation`）。
 
 因此“elements 和 skipfield 合并为一次分配”是正确的，但不能进一步推导为“group 元数据也在同一次分配里”。[`allocate_new_group()`](https://github.com/mattreecebentley/plf_hive/blob/085899f55591e77d49ed168be4594200aa0f0c3a/plf_hive.h#L826-L856) 先分配一个 `group`，再由 `group` 构造函数分配元素/skipfield block；异常时回滚 `total_capacity` 并释放 group。
 
@@ -410,21 +391,7 @@ skipfield 回答“迭代时如何跳过空洞”，free list 回答“插入时
 1. `erasure_groups_head` 指向一条“含空洞 group”的双向链；
 2. 每个 group 的 `free_list_head` 指向该 group 内某个 skipblock 的首槽位。
 
-group 内 free list 是侵入式、基于 index 的双向链。每个 skipblock 只占一个 free-list node，这个 node 就存放在 skipblock 首个已删除元素的内存中：
-
-```text
-erasure_groups_head
-        │
-        ▼
-┌────────────────── group ──────────────────┐
-│ free_list_head = 5                        │
-│                                           │
-│ erased slot[2]: [prev = max][next = 5]    │
-│ erased slot[5]: [prev = 2  ][next = max]  │
-│                   ▲                       │
-│                   └── 当前 free-list head │
-└───────────────────────────────────────────┘
-```
+group 内 free list 是侵入式、基于 index 的双向链（见第 3.2 节图解 B 侧）。每个 skipblock 只占一个 free-list node，直接复用其首个已删除元素的内存存放 `[prev, next]` 槽位下标——例如当 `free_list_head = 5` 时，`slot[5]` 记录 `[prev = 2, next = max]`，而 `slot[2]` 记录 `[prev = max, next = 5]`。
 
 这里的 `prev` / `next` 是 group 内 slot index，不是机器指针。使用 `skipfield_type` 宽度的 index 有两个收益：
 
