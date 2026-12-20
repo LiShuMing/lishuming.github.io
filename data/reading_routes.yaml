@@ -1,6 +1,6 @@
 - question: 大模型推理、RLVR 与并行 System-1 决策，瓶颈到底卡在哪？
   ordered: true
-  guide: 先从真机四层实验台看 PagedAttention、Metal MSL 核与 90s 等预算 GRPO 怎么把采样提速转成准确率，再退一步看单机 RLVR 的判卷与数值漂移，最后对照零解码的 NanoJev System-1 并行决策模型与 DeepSeek 软硬协同全栈，看清不同算力与硬件边界下的系统取舍。
+  guide: 先从真机四层实验台看 PagedAttention、Metal MSL 核与 90s 等预算 GRPO 怎么把采样提速转成准确率，再退一步看单机 RLVR 的判卷与数值漂移，最后对照零解码的 NanoJev System-1 并行决策模型、Strata/vLLM 缓存决策点与 DeepSeek 软硬协同全栈，看清不同算力与硬件边界下的系统取舍。
   articles:
     - title: Mini-vLLM 到真实 Qwen3 GRPO 闭环
       path: posts/2026-12-14-llm-system-serving-rlvr-and-kernel-boundaries.md
@@ -8,11 +8,39 @@
       path: posts/2026-11-13-verifiable-reasoning-lab-sft-grpo-and-rlvr-evolution.md
     - title: NanoJev 并行 System-1 决策模型剖析
       path: posts/2026-12-14-nanojev-system1-parallel-decision-model-architecture-and-system2-comparison.md
+    - title: Strata vs vLLM 缓存决策点
+      path: posts/2026-10-29-strata-vs-vllm-cache-decision.md
     - title: DeepSeek 开源全栈软硬协同解剖
       path: posts/2026-11-22-deepseek-open-source-infra-and-data-infra-perspective.md
-- question: 一条 SQL 怎样从计划变成执行？
+- question: 具身智能与 VLA 策略系统，为什么频率、动作表征与数据底座同样关键？
   ordered: true
-  guide: 从 StarRocks 看优化器怎样为同一句 SQL 枚举计划，再用 Calcite 弄清排序和分区要求如何改变选择。最后跟着 Hash Join 的建表和探测过程，看选中的计划怎样处理一行数据。
+  guide: 从两代 VLA 的真机消融与源码解剖切入——先看 OpenVLA 256-bin 离散自回归与 LeRobot Diffusion Action Chunking 在真实控制频率上的物理边界，再横向对照 System-1 并行决策模型与非结构化多模态数据底座（BlobRef），理解从感知模型到 500Hz 力控执行器的整条系统链。
+  articles:
+    - title: 两代 VLA 架构拆解与真机消融（OpenVLA → LeRobot）
+      path: posts/2026-12-20-vla-architecture-openvla-to-lerobot-diffusion-action-chunking.md
+    - title: NanoJev 并行 System-1 与 System-2 对照
+      path: posts/2026-12-14-nanojev-system1-parallel-decision-model-architecture-and-system2-comparison.md
+    - title: 对象表与 BlobRef：大模型时代的多模态数据基座
+      path: posts/2026-11-22-object-table-and-blobref-in-llm-era.md
+- question: 一个生产级 Coding Agent Runtime 怎么守住缓存、记忆与安全边界？
+  ordered: true
+  guide: 先借 Codex CLI 与 QwenPaw 看清事件循环、三层记忆和默认权限边界，再下探 Linux Bubblewrap 用户态沙箱的五千行 C 实现；随后读上下两篇系统原理，把前缀缓存、Compact Boundary、流式工具流水线、多 Agent 拓扑与 MCP 延迟发现串成完整架构，最后用 Raft 单机多智能体实战收尾。
+  articles:
+    - title: OpenAI Codex 源码剖析
+      path: posts/2026-08-22-codex-agent-runtime-source-notes.md
+    - title: Bubblewrap Linux 用户态沙箱
+      path: posts/2026-08-24-dive-bubblewrap.md
+    - title: QwenPaw 记忆路径与权限默认值
+      path: posts/2026-11-18-qwenpaw-memory-and-permission-defaults.md
+    - title: Coding Agent Runtime（上）：缓存、压缩与安全管线
+      path: posts/2026-12-20-coding-agent-runtime-architecture-principles.md
+    - title: Coding Agent Runtime（下）：流式工具、多 Agent 与 MCP
+      path: posts/2026-12-20-coding-agent-streaming-multiagent-and-mcp-discovery.md
+    - title: Raft 单机多智能体协作实战
+      path: posts/2026-10-24-raft-standalone-multi-agent-engineering.md
+- question: 一条 SQL 怎样从计划变成执行，又怎样只算增量？
+  ordered: true
+  guide: 从 StarRocks 看优化器怎样枚举计划，再用 Calcite 弄清排序和分区等物理属性如何改变选择；接着跟着 Hash Join 进入列式执行现场，最后顺着 DBSP/TVR 增量计算与 67 篇经典论文总纲，把单次查询和持续增量维护连成一张图。
   articles:
     - title: StarRocks 优化器
       path: posts/2026-09-01-dive-starrocks-optimizer.md
@@ -20,20 +48,32 @@
       path: posts/2026-09-02-dive-calcite-cost-and-traits.md
     - title: Hash Join 的执行过程
       path: posts/2026-08-26-dive-hash-join.md
-- question: 一张图片经过分布式计算，哪些字节真的搬动了？
+    - title: 增量计算：DBSP、TVR 与 Dynamic Table
+      path: posts/2026-11-22-incremental-computation-principles-and-engines.md
+    - title: 数据库 67 篇经典论文精读总纲
+      path: posts/2026-10-22-database-papers-source-reading.md
+- question: 现代硬件、Linux 内核与分布式存储/计算，瓶颈在哪里转移？
   ordered: true
-  guide: 先看 BlobRef 里存了什么、哪个算子才需要读原图，再跟踪一个 Ray 对象从创建到被另一个任务读取的过程。读到 Shuffle 时就能接着问，跨节点传的是引用还是内容，接收端又要为哪些字节付账。
+  guide: 先从硬件演进全局看 CPU/GPU 与云存储如何改写数据库编程范式，再下探 Linux 现代并发原语（rseq/io_uring/sched_ext）与多核 Off-CPU 锁竞争实测；随后看云本地存储三代换栈（FAST '26），最后沿 Ray 对象生命周期和大规模 Shuffle 看清跨节点搬运字节的真实代价。
   articles:
-    - title: 对象表与 BlobRef
-      path: posts/2026-11-22-object-table-and-blobref-in-llm-era.md
+    - title: 现代硬件如何重塑数据库编程范式
+      path: posts/2026-11-19-hardware-evolution-and-database-programming-paradigms.md
+    - title: 现代 Linux 内核性能原语（rseq → sched_ext）
+      path: posts/2026-11-21-linux-kernel-performance-primitives-rseq-to-sched-ext.md
+    - title: 高并发查询 Off-CPU 多核受控实测
+      path: posts/2026-10-18-high-concurrency-off-cpu.md
+    - title: FAST '26 云本地存储三次换栈
+      path: posts/2026-10-20-fast26-cloud-local-storage.md
     - title: Ray 对象的生命周期
       path: posts/2026-11-10-ray-object-as-currency-source-notes.md
-    - title: 大规模 Shuffle
+    - title: 大规模 Shuffle 稳定性与性能架构
       path: posts/2026-11-22-large-scale-shuffle-stability-and-performance.md
 - question: 想读点技术之外的东西？
   ordered: false
-  guide: 喜欢城市与艺术，可以从伊比利亚的街道和画作读起。想看西夏、黄河与沙漠，可以翻开银川纪行。再往前翻，还有两篇写于 2014 年初的旧文，记下了前一年读的书和生活里的小事。
+  guide: 喜欢器物与日常美学，可以从西溪天真市集的李朝粗碗与民艺脉络读起；偏爱城市、石头与绘画，可以打开伊比利亚游记；想看西夏、黄河与沙漠，可以翻开银川纪行。再往前翻十余年，还有 2013–2015 年写下的读书、生活与毕业旧文。
   articles:
+    - title: 西溪天真市集：李朝、民艺与古道具
+      path: posts/2026-11-22-tianzhen-market-joseon-mingei-and-everyday-aesthetics.md
     - title: 伊比利亚游记
       path: posts/2026-10-01-iberian-streets-stones-and-paintings.md
     - title: 银川纪行
@@ -42,3 +82,5 @@
       path: posts/2014-01-05-2013-reading-retrospective.md
     - title: 2013 年生活回顾
       path: posts/2014-01-06-2013-life-retrospective.md
+    - title: 毕业即是回忆（2015）
+      path: posts/2015-06-25-graduation-becomes-memory.md

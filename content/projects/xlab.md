@@ -25,6 +25,9 @@ highlights:
   - "统一 8 语言 Mini-WAL MVCC KV 与 Rosetta LRU 对照实验，配合双主题 labs/DASHBOARD.html 持续沉淀可复现基准与源码剖析"
   - "充当个人产品孵化底座：成熟后的独立产品持续迁出至 Vela、Orion、Norma 等专用仓库"
 related_posts:
+  - title: "两代 VLA 架构拆解与真机消融：从 OpenVLA 256-bin 离散自回归到 LeRobot Diffusion Action Chunking"
+    path: "posts/2026-12-20-vla-architecture-openvla-to-lerobot-diffusion-action-chunking.md"
+    note: "对应 labs/vla-lab 的 OpenVLA 源码剖析、Apple M4 Pro 16 组 Diffusion Action Chunking 消融与 500Hz 力控黑匣子实验"
   - title: "从 Mini-vLLM 到真实 Qwen3 GRPO 闭环：推理引擎、RLVR 融合与底层机制的三道物理边界"
     path: "posts/2026-12-14-llm-system-serving-rlvr-and-kernel-boundaries.md"
     note: "对应 labs/llm-system 的四层融合实验（engine / training / bridge / mechanisms）与 Apple M4 Pro 真机实测"
