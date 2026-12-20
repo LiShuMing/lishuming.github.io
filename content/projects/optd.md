@@ -2,8 +2,8 @@
 title: "Optd"
 weight: 20
 date: 2026-12-06
-lastmod: 2026-12-06
-description: "Rust 实现的 Columbia Cascades 查询优化器框架，以及面向 Typed SQL 的增量物化视图引擎 optd-incremental-sql。"
+lastmod: 2026-12-20
+description: "Rust 实现的 Columbia Cascades 查询优化器框架，以及面向 Typed SQL 的增量物化视图引擎 optd-incremental-sql（含 M0–M4 列式快路径、自适应刷新代价模型与 Iceberg Manifest-Diff）。"
 topic: "增量计算"
 question: "只改一行数据，物化视图需要重算多少？"
 positioning: "Rust 查询优化器与增量物化视图引擎"
@@ -20,8 +20,8 @@ stack:
   - Incremental SQL
 highlights:
   - "基于 Columbia Cascades 的搜索与代价模型框架，集成 DataFusion 并支持自适应重优化"
-  - "重点构建 optd-incremental / optd-incremental-sql：严格带符号多重集语义的增量物化视图引擎"
-  - "支持块级检查点、单文件原子持久化、可达性保护 GC 与 21/22 TPC-H / 74/99 TPC-DS 增量 SQL 验证"
+  - "重点构建 optd-incremental / optd-incremental-sql：严格带符号多重集语义的增量物化视图引擎，完成 M0–M4 性能与工程演进"
+  - "支持列式累加器快路径、OpenIVM 风格自适应刷新代价模型（R09a）、v2 不可变块级检查点、Iceberg Manifest-Diff 跳过与全量/增量受控配对基准"
 related_posts:
   - title: "从零实现一个 Cascades Optimizer：optd 全链路源码剖析"
     path: "posts/2026-09-01-dive-optd-cascades-optimizer.md"
@@ -30,6 +30,23 @@ related_posts:
     path: "posts/2026-11-22-incremental-computation-principles-and-engines.md"
     note: "系统梳理增量维护代数、状态边界与工业界物化视图演进"
 releases:
+  - version: "2026-12 · M4：列式累加器快路径、自适应代价模型（R09a）与 Iceberg Manifest-Diff（R08）"
+    date: "2026-12-20"
+    commit: "7c68296"
+    summary: "落地 OpenIVM 风格自适应刷新代价模型、跳过文本解析的列式批量摄取、Iceberg 未变更文件跳过与原生列式聚合快路径"
+    changes:
+      - "新增 RefreshPolicy（默认 StrictIncremental、可选 Adaptive）、RefreshCostEstimate 与 SqlView::explain_refresh_cost / refresh_history，基于实测耗时校准增量 vs 重算选择且不破坏严格模式保证（7c68296）"
+      - "新增 SqlSession::ingest_batch / ingest_batch_observed 绕过 SQL 文本解析（32 列 × 10K 行宽表导入在 bench-release 实测加速 9.44x），并在 LocalIcebergSources::changes 中实现 Manifest-Diff 文件级跳过（R08）"
+      - "M4a 落地原生列式累加器（FastCount / FastIntSum / FastUIntSum / FastDecimal128Sum）、共享分组索引切片、O(1) Arc::ptr_eq 共享块等值跳过与进程级 DataFusion 内置函数注册表复用（8609896）"
+  - version: "2026-12 · M0–M3：EXPLAIN ANALYZE、块裁剪、v2 检查点与受控配对基准（R10a/R10c）"
+    date: "2026-12-20"
+    commit: "a2d4e8f"
+    summary: "打通全链路阶段遥测、O(N) 事务暂存、O(log B) 块裁剪、v2 不可变块检查点、O(1) 收据索引与全量/增量受控配对验证"
+    changes:
+      - "M3 新增 scaling_work 回归守卫（R10a）与 benchmark_paired 全量 vs 增量受控配对基准（R10c，覆盖 1K/8K/65K 规模与 0.01%–10% 变更率扫描），完成 SF0.01 TPC-H 22/22 与 TPC-DS 样本的 Report v2 校验（a2d4e8f）"
+      - "M2 落地 O(log B) StateDirectory 块裁剪与 col-0 过滤剪枝、optd-sql-database/2 不可变块级检查点（R07a，零全表展平复写）及 manifest O(1) 收据索引（R07c）（987f821）"
+      - "M1 消除 O(K^2) 事务暂存开销、实现单趟 Bag 构建与可复用一元执行模板（R09b），并新增确定性 SqlView::explain_analyze / explain_bootstrap（b665deb）"
+      - "M0 建立阶段耗时遥测、异步超时进度日志 progress.jsonl、统一审计契约与仓内 Report v2 流水线（4b4b71c、22b60c9、0d855c4）"
   - version: "2026-11 · 持久化存储与单文件原子提交"
     date: "2026-11-28"
     commit: "2ca6fdb"
@@ -81,17 +98,17 @@ releases:
 - **增量代数与 Iceberg 观测（`optd-incremental`）**：在 `optd-core` 之上建立纯代数增量维护协议，支持可选的 Apache Iceberg 表观测与本地持久化 CDC Sink。
 - **严格类型化增量 SQL 引擎（`optd-incremental-sql`）**：
   - **语义严格性**：完整保留带符号全行多重集、重复行、`NULL` 语义、旧行 `UPDATE` 传播、多视图原子发布与候选状态隔离；遇到无法证明安全增量范围的计划时在 `CREATE MV` 预检阶段显式拒绝，绝不静默退化为全量重算。
-  - **算子状态维护**：覆盖全局/分组 `MIN/MAX` 引用计数有序索引、`COUNT DISTINCT` 零交叉计数、`GROUPING SETS / ROLLUP` 分组标识维护，以及 Outer/Semi/Anti Join 匹配计数算法。
-  - **持久化与工作量记账**：内置块级增量检查点、单文件同步写入、分片式 `O(1)` 请求幂等收据、算子状态版本化与有界回放恢复、可达性保护 GC，以及逐层独立记账（源读取、状态拷贝、物化、文件字节数），防止小变更被隐蔽的全量拷贝吞掉收益。
+  - **算子状态与列式快路径**：覆盖全局/分组 `MIN/MAX` 引用计数有序索引、`COUNT DISTINCT` 零交叉计数、`GROUPING SETS / ROLLUP` 分组标识维护、Outer/Semi/Anti Join 匹配计数，以及 M4 原生列式累加器（`FastCount` / `FastIntSum` / `FastUIntSum` / `FastDecimal128Sum`）、可复用一元执行模板（`R09b`）、OpenIVM 风格自适应刷新代价模型（`R09a`）与跳过 SQL 文本解析的列式 `ingest_batch`。
+  - **持久化、剪枝与工作量记账**：内置 `O(log B)` 块裁剪、`optd-sql-database/2` 不可变块级增量检查点、`O(1)` manifest 幂等收据索引、算子状态版本化与有界回放恢复、可达性保护 GC、Iceberg Manifest-Diff 文件跳过（`R08`），以及 `EXPLAIN ANALYZE` 与全量/增量受控配对基准（`R10a/R10c`），防止小变更被隐蔽的全量拷贝吞掉收益。
 
 ## 当前实现程度与边界
 
-依据仓库 `ROADMAP.md` 与实际验证记录，当前能力边界清晰划分为三层：
+依据仓库 `ROADMAP.md` 与实际验证记录（当前台账已推进至 `17 verified`、`8 in_progress`、`6 pending`），能力边界清晰划分为三层：
 
 | 维度 | 当前状态 | 实际说明与边界 |
 | --- | --- | --- |
 | Cascades 核心与 DataFusion 集成 | 已实现 | 完整支持 Cascades 搜索、规则定义、自适应 Demo（TPC-H Q8 / Three-Join）与基数基准测试 |
-| 严格增量 SQL 核心（R01–R03c / R04a / R07 / R09b–c / R10a） | 已验证 | 历史基线（`c048cd6`）通过 21/22 TPC-H 与 74/99 TPC-DS 严格增量闭环；已完成工作量记账、事务块覆盖、MIN/MAX/DISTINCT/ROLLUP、Outer/Semi/Anti 维护、块级检查点、SIGKILL 崩溃恢复、可达性 GC、执行模板复用与 65k 规模回归 |
-| 演进中的高级算子（R03d–e / R04b–c / R05 / R06 / R08 / R09a） | 进行中 / 待完成 | 方差/标准差可撤回聚合与浮点契约、Mark Join、非等值范围连接索引、完整窗口物理维护、原生增量源摄取与多算法代价选择仍在持续推进 |
-| 定位与使用边界 | 研究与工程验证框架（MIT） | 明确面向优化器与增量计算机制验证，长跑随机化与受控全量/增量性能对比（R10b–c）仍在收尾，不建议直接用于生产核心库 |
+| 严格增量 SQL 与 M0–M4 核心演进 | 已验证（17 项 verified） | 历史基线（`c048cd6`）通过 21/22 TPC-H 与 74/99 TPC-DS 严格增量闭环；M0–M4 已落地工作量记账、列式累加器快路径、执行模板（R09b）、块裁剪与 v2 不可变块检查点（R07a）、O(1) 收据索引、Iceberg Manifest-Diff（R08）、自适应刷新代价模型（R09a）、EXPLAIN ANALYZE 与 SF0.01 配对基准（R10a/R10c） |
+| 演进中的高级算子与收尾项 | 进行中 / 待完成（8 in_progress / 6 pending） | 方差/标准差可撤回聚合与浮点契约（R03d–e）、Mark Join、非等值范围连接索引、完整窗口物理维护与长跑随机化验证仍在持续推进 |
+| 定位与使用边界 | 研究与工程验证框架（MIT） | 面向优化器与增量计算机制验证与量化剖析，不建议直接作为生产核心数据库使用 |
 {.project-status}

@@ -2,13 +2,13 @@
 title: "Xlab"
 weight: 10
 date: 2026-12-12
-lastmod: 2026-12-14
-description: "个人多语言系统编程、数据库内核、底层性能与 AI 工程机制实验总库。"
+lastmod: 2026-12-20
+description: "个人多语言系统编程、数据库内核、AI 推理训练与具身智能 VLA 机制实验总库。"
 topic: "系统实验"
 question: "多个线程同时计数，时间花在了哪里？"
-positioning: "系统、数据库与 AI 的多语言实验库"
-feature: "用可复现的小实验验证并发、存储和模型推理机制。"
-tagline: "个人多语言系统、数据库与 AI 机制实验总库——用可复现的最小闭环验证论文、内核原理与工程猜想。"
+positioning: "系统、数据库、AI Infra 与具身智能的多语言实验库"
+feature: "用可复现的小实验验证并发、存储、模型推理与具身控制机制。"
+tagline: "个人多语言系统、数据库、AI Infra 与具身智能机制实验总库——用可复现的最小闭环验证论文、内核原理与工程猜想。"
 category: "系统与 AI 机制实验总库"
 repo: "https://github.com/LiShuMing/xlab"
 license: "个人研究与实验仓库"
@@ -21,9 +21,9 @@ stack:
   - OCaml
   - Lean 4
 highlights:
-  - "覆盖内核/并发（eBPF、RCU、并行计数、K8s 控制面）、存储/数据库（SlateDB、IVM、TinyKV、优化器）与 AI 推理（Mini-vLLM、GPU Kernel、RLVR）"
-  - "以最小可验证闭环驱动学习与写作，沉淀了本博客大量实测数据与源码剖析实验"
-  - "充当个人产品孵化底座：成熟后的独立产品持续迁出至 Vela、Orion 等专用仓库"
+  - "覆盖内核/并发（eBPF、RCU、并行计数、K8s 控制面）、存储/数据库（SlateDB、IVM、TinyKV、优化器）、AI Infra（Mini-vLLM、GPU Kernel、RLVR、llm-bench）与具身智能（vla-lab）"
+  - "统一 8 语言 Mini-WAL MVCC KV 与 Rosetta LRU 对照实验，配合双主题 labs/DASHBOARD.html 持续沉淀可复现基准与源码剖析"
+  - "充当个人产品孵化底座：成熟后的独立产品持续迁出至 Vela、Orion、Norma 等专用仓库"
 related_posts:
   - title: "从 Mini-vLLM 到真实 Qwen3 GRPO 闭环：推理引擎、RLVR 融合与底层机制的三道物理边界"
     path: "posts/2026-12-14-llm-system-serving-rlvr-and-kernel-boundaries.md"
@@ -44,6 +44,22 @@ related_posts:
     path: "posts/2026-11-10-ray-object-as-currency-source-notes.md"
     note: "对应 labs/raylab 任务调度与分布式对象流转实验"
 releases:
+  - version: "2026-12 · 具身智能 vla-lab（LeRobot / OpenVLA / MuJoCo 力控）与双主题 DASHBOARD"
+    date: "2026-12-20"
+    commit: "0bcbbcb"
+    summary: "落地具身智能 VLA 双线研究实验台，并升级 lab-viewer 双主题报告与跟踪式 DASHBOARD.html"
+    changes:
+      - "在 labs/vla-lab 新增 lerobot-study（PushT Keypoints Diffusion EMA 训练与 16 组 DDPM/DDIM + Action Chunking 消融）与 openvla-study（6 专题零下载离线剖析：256-bin 动作分词、双视觉融合、OXE RLDS、FSDP、LoRA 与 OFT/FAST 演进）（0bcbbcb）"
+      - "完善原生 MuJoCo 500Hz 六维接触力黑匣子录制（Parquet + MP4 异常切片检索）与位控 vs 恒力导纳闭环双臂对拍脚本（86c79cc）"
+      - "重构 labs/lab-viewer（doc_render/theme 模块化、Open-Design 双主题与 ClickBench 视觉范式、吸顶左侧 TOC），发布跟踪式 labs/DASHBOARD.html 并移除旧 DASHBOARD.md（adfe906、77769fa、2695072）"
+  - version: "2026-12 · 8 语言 Mini-WAL MVCC KV、llm-bench 与 Norma 治理收敛"
+    date: "2026-12-19"
+    commit: "3c52e7b"
+    summary: "补齐跨 8 语言系统工程对照实验、LLM 边界评测套件、Wave 2 旗舰基准，并直接对齐 Norma 基础设施"
+    changes:
+      - "在 langs/ 新增零依赖 Java 21 惯用法、8 语言统一的 Mini-WAL MVCC KV 作业、Rosetta LRU 缓存与统一工具链体检/安装器（a8f6eac、7603e17、13ffbdd）"
+      - "新增 labs/llm-bench（Markdown 基准目录、Model × Profile 矩阵、3 阶段边界压测与逐请求 HTTP/SSE 链路追踪）（bfa3906、c2ec6ff）"
+      - "完成 Wave 2 基准与旗舰实验室升级（hashmap、runtime/pool、k8s-lab、query-optimizer、cache、tinykv），引入 Tier 契约与 AST 分层守卫，并移除双轨回退直接依赖 Norma（3c52e7b、14f88a5、c004100、e5a3127）"
   - version: "2026-12 · 并行计数、sklearn/llama.cpp 与 eBPF 交互式学习"
     date: "2026-12-12"
     commit: "b217ed7"
@@ -87,9 +103,10 @@ releases:
 - **数据库与存储内核**：
   - `labs/slatedb-oss/`（Rust + OpenDAL 验证存算分离 LSM 的 `PutMode::Create` CAS、Writer Fencing、无状态 Reader 与 Checkpoints）。
   - `labs/ivm/`（DBSP 流代数与 SQL/Iceberg 增量验证器）、`labs/tinykv/`、`labs/query-optimizer/` 以及多数据库优化器源码分析工具。
-- **AI 推理、训练与形式化验证**：
-  - `labs/llm-system/`（一体化四层实验台：`engine/` 迷你 vLLM 含 Metal MSL/Triton PagedAttention、动态投机解码与 Sparse MoE；`training/` 本机 Qwen3 LoRA/SFT/GRPO 程序奖励闭环；`bridge/` 零拷贝接通真实 Qwen3 GRPO 组采样；`mechanisms/` FlashAttention-2、Ring/Striped Attention 与 Selective SSM 对拍）、`labs/gpu-kernel/`（Roofline、Triton 融合算子与 CUDA Graph）、`labs/raylab/` 与 `labs/lab-viewer/`（基准报告可视化）。
-  - `ocaml/`（表达式解释器与常量折叠）与 `lean4/`（结构归纳与常量折叠正确性的机器检验证明）。
+- **AI 推理、训练、具身智能与形式化验证**：
+  - `labs/llm-system/`（一体化四层实验台：`engine/` 迷你 vLLM 含 Metal MSL/Triton PagedAttention、动态投机解码与 Sparse MoE；`training/` 本机 Qwen3 LoRA/SFT/GRPO 程序奖励闭环；`bridge/` 零拷贝接通真实 Qwen3 GRPO 组采样；`mechanisms/` FlashAttention-2、Ring/Striped Attention 与 Selective SSM 对拍）、`labs/llm-bench/`（Model × Profile 评测矩阵与 HTTP/SSE 计时追踪）、`labs/gpu-kernel/`（Roofline、Triton 融合算子与 CUDA Graph）与 `labs/raylab/`。
+  - `labs/vla-lab/`（具身智能双线实验台：LeRobot v0.7.2 Diffusion/Action Chunking 16 组消融与 Zenoh C/S 仿真、OpenVLA 6 专题零下载离线剖析，以及原生 MuJoCo 500Hz 六维力控黑匣子与导纳对拍）。
+  - `labs/lab-viewer/` 与 `labs/DASHBOARD.html`（双主题工程报告与基准可视化总览）、`langs/`（8 语言统一 Mini-WAL MVCC KV 与 Rosetta LRU 对照）、`ocaml/` 与 `lean4/`（常量折叠的机器检验证明）。
 
 ## 当前实现程度与边界
 

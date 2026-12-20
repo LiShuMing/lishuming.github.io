@@ -2,7 +2,7 @@
 title: "Lentica"
 weight: 50
 date: 2026-11-29
-lastmod: 2026-12-06
+lastmod: 2026-12-19
 description: "本地优先的多模态个人照片与文档检索产品，结合 CLIP/BGE 混合 RRF 检索、本地 Qwen-VL 语义提取与可观测 SQLite 任务队列。"
 topic: "本地检索"
 question: "记不清文件名，怎么在本机找回照片和文档？"
@@ -18,6 +18,7 @@ stack:
   - React
   - TypeScript
   - SQLite
+  - Norma
   - CLIP / BGE
   - Qwen-VL / vLLM
 highlights:
@@ -32,6 +33,14 @@ related_posts:
     path: "posts/2026-11-22-object-table-and-blobref-in-llm-era.md"
     note: "非结构化图像/文档索引中元数据、引用与原始字节分离的设计思考"
 releases:
+  - version: "2026-12 · 全面迁入 Norma 基础库（SQLite / RRF 融合 / 评估指标 / 原子写入）"
+    date: "2026-12-19"
+    commit: "1ae7a7b"
+    summary: "将本地 SQLite 配置、代际向量、加权 RRF 融合、离线 IR 评估与原子写入统一收口至 Norma，清除重复包装层"
+    changes:
+      - "移除本地 fusion.py 包装层，直接调用 norma.retrieval.fuse_channels 执行多通道加权 RRF 混合检索（1ae7a7b）"
+      - "将离线检索 IR 指标、分位数计算以及 Worker 文件哈希与原子写入全部委托给 norma（19c824a、a7a2fdc）"
+      - "数据库层迁入 norma SQLite PRAGMA 配置与代际向量助手，并对齐 orca.yaml 共享工作树缓存（6e5c3a5、7942db9）"
   - version: "2026-11 · 统一检索 V2、PDF 预览与摄取可观测性"
     date: "2026-11-29"
     commit: "53a9ca1"
@@ -71,7 +80,7 @@ Lentica 采用模块化单体架构（FastAPI API + SQLite 持久队列控制器
   - **文档侧**：只读解析 TXT / Markdown / PDF / DOCX，按 SHA-256 增量去重并切分页/片段存入 SQLite，支持本地 TF-IDF 检索、PDF 预览与片段级引用。
   - **照片侧**：生成缩略图并提取 EXIF / 时间 / GPS，由独立 localhost vLLM 托管的 **Qwen-VL** 在索引阶段提取语义上下文（查询时不重复调用大模型），再分别生成 **CLIP** 视觉向量与 **BGE** 文本向量；数据结构将 `observations`（可见事实）、`inferences`（模型推断）与 `metadata`（确定性/人工确认信息）严格拆分。
   - **可选人物聚类**：显式开启后支持基于 InsightFace 的增量质心聚类、人工命名与别名关联。
-- **独立召回与加权 RRF 混合排序**：CLIP 查询仅对齐 CLIP 向量，BGE 查询仅对齐 BGE 向量，文档仅走本地 TF-IDF；最后通过加权倒数排名融合（RRF）做跨通道汇总与文件级聚合，避免混加不可比的原始余弦分数。
+- **独立召回与加权 RRF 混合排序**：CLIP 查询仅对齐 CLIP 向量，BGE 查询仅对齐 BGE 向量，文档仅走本地 TF-IDF；底层的 SQLite PRAGMA、代际向量、离线 IR 评估、原子写入与跨通道加权 RRF 融合（`norma.retrieval.fuse_channels`）已统一收口至共享基础库 **[Norma]({{< relref "/projects/norma" >}})**，避免混加不可比的原始余弦分数与跨仓重复实现。
 - **可观测持久化队列与前端工作台**：通过 SQLite 维护 `ProcessingTask / TaskPayload / ProcessingRun`，采用带 120 秒可续租约与唯一所有权令牌的认领机制，支持幂等去重、重试冷却与平滑排水；React 前端提供 **Chat / Library / Photos / People / Jobs / Models / Settings** 七个视图，可实时调节并发、查看 GPU 状态与任务耗时。
 
 ## 当前实现程度与边界

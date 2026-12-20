@@ -2,8 +2,8 @@
 title: "Vela"
 weight: 30
 date: 2026-12-13
-lastmod: 2026-12-13
-description: "自研关系型分析数据库：Apache Calcite / Substrait SQL 前端与纯安全 Rust Arrow 列存 MVCC 引擎 veladb。"
+lastmod: 2026-12-20
+description: "自研关系型分析数据库：Apache Calcite / Substrait SQL 前端（含基数反馈与 Agent 端点）与纯安全 Rust Arrow 列存 MVCC 引擎 veladb（含 RecordBatch 管线、外部 Spill 与 Runtime Filter）。"
 topic: "分析型数据库"
 question: "一条 SQL 从生成计划到执行，哪一步最慢？"
 positioning: "规划与执行分离的列式分析数据库"
@@ -20,9 +20,9 @@ stack:
   - Java
   - Python CLI
 highlights:
-  - "前后端分离：Calcite + Isthmus/Substrait 负责 SQL 校验与 CBO 优化，Rust 引擎 veladb 原生执行"
-  - "纯安全 Rust 实现列存 MVCC、列式 WAL、Chunk ZoneMap、Join-Agg 融合与并发读服务"
-  - "服务化端到端验证通过 TPC-H SF1（22/22）与 TPC-DS SF1（99/99）"
+  - "前后端分离：Calcite + Substrait 负责 SQL 校验、CBO、基数反馈与 Agent 原生预检端点，Rust 引擎 veladb 原生执行"
+  - "纯安全 Rust 实现 Arrow RecordBatch 列式管线、外部 Spill、Bloom+MinMax Runtime Filter、MVCC WAL 与可插拔 TableProvider"
+  - "服务化端到端验证通过 TPC-H SF1（22/22）与 TPC-DS SF1（99/99），内置算子级 EXPLAIN ANALYZE 与运行时资源治理"
 benchmark:
   commit: "69e3289"
   title: "服务端查询耗时 · SF1"
@@ -40,6 +40,15 @@ related_posts:
     path: "posts/2026-11-19-olap-hash-table-design-and-tuning.md"
     note: "分析型执行引擎中哈希表布局与探测开销拆解"
 releases:
+  - version: "2026-12 · RecordBatch 管线、外部 Spill、Runtime Filter、可插拔存储与 Agent 端点"
+    date: "2026-12-20"
+    commit: "684da85"
+    summary: "补齐有界内存落盘、Join Runtime Filter 下推、算子级运行时治理、可插拔 TableProvider 及前端基数反馈与 Agent 原生端点"
+    changes:
+      - "Rust veladb 新增可组合 Arrow RecordBatch 列式执行管线（batch.rs）、Sort/HashAggregate 的 RAII 有界内存外部落盘（spill.rs）与 Join 构建侧下推至扫描/探测侧的 64-bit Bloom + MinMax IntRuntimeFilter（runtime_filter.rs）"
+      - "新增查询运行时治理模块（runtime.rs：查询取消、内存记账、线程预算、算子级 EXPLAIN ANALYZE 剖析与 Prometheus 指标）及支持原生 MVCC 表、外部 CSV/TSV/JSONL 与临时 Agent 结果句柄的 TableProvider 抽象（storage/provider.rs）"
+      - "Calcite 前端新增 AgentEndpoint（/agent/schema、/agent/preflight 零扫描风险预检、/agent/query、/agent/snapshot、/agent/sandbox）、基于 BE EXPLAIN ANALYZE 的 CardinalityFeedback 有界基数反馈缓存与 PlanAnalyzer 逻辑计划代价/风险分析器"
+      - "统一仓库格式化、Ruff 规则与 worktree 共享缓存配置（ed89aea、6f59fce）"
   - version: "2026-12 · Calcite CBO & Rust 主线收敛"
     date: "2026-12-13"
     commit: "69e3289"
@@ -83,9 +92,9 @@ releases:
 
 Vela 当前以 **Calcite 前端 + Rust VelaDB 后端** 为唯一默认引擎，两者保持独立构建能力，并通过 HTTP 服务与统一 CLI（`frontend/vela.py`）协作：
 
-- **SQL 前端与代价优化器（`frontend/calcite/`）**：负责 SQL 词法语法解析、类型与语义校验（`VelaSqlValidator`）、计划与 Catalog 缓存，以及基于后端实时 `/stats` 反馈的 Calcite CBO 优化（含 `MultiJoin` 统计重排、`OuterJoinReorderRule` 空值拒绝型外连接化简与内连接下推），输出标准 Substrait 物理/逻辑计划并附带 `/explain` 编译阶段耗时拆解。
-- **Rust 执行内核（`backends/rust/veladb/`）**：全 crate 开启 `#![forbid(unsafe_code)]`，直接消费 Substrait 协议（`substrait-prost`）并支持原生 DDL/DML。核心执行路径包含向量化过滤与聚合快路径、Join-to-HashAggregate 融合、多键外连接 Hash Join、子计划 Spooling、Top-N 融合及单表析取谓词下推。
-- **Arrow 列存与 MVCC 存储**：基于 `arrow-array`（60.1）组织列存数据块，实现多版本并发控制（MVCC）、列式 WAL 批量编码、Chunk 级 ZoneMap 过滤、死版本回收（Compaction）与基于 `Arc<RwLock<Engine>>` 的有界并发读线程池。
+- **SQL 前端、基数反馈与 Agent 端点（`frontend/calcite/`）**：负责 SQL 词法语法解析、类型与语义校验（`VelaSqlValidator`）、计划与 Catalog 缓存、基于后端实时 `/stats` 与 `CardinalityFeedback`（消费 BE `EXPLAIN ANALYZE` 实测行数）校准的 Calcite CBO 优化（含 `MultiJoin` 重排与 `OuterJoinReorderRule`）、`PlanAnalyzer` 逻辑计划风险分析，以及面向 AI Agent 设计的 `/agent/{schema,preflight,query,snapshot,sandbox}` HTTP 端点，输出标准 Substrait 计划并附带 `/explain` 编译阶段耗时拆解。
+- **Rust 执行内核与运行时治理（`backends/rust/veladb/`）**：全 crate 开启 `#![forbid(unsafe_code)]`，直接消费 Substrait 协议（`substrait-prost`）并支持原生 DDL/DML。核心执行路径包含可组合 Arrow `RecordBatch` 列式管线（`batch.rs`）、Join 构建侧生成的 64-bit Bloom + MinMax `IntRuntimeFilter` 下推（`runtime_filter.rs`）、面向 Sort 与 HashAggregate 的 RAII 外部落盘（`spill.rs`）、Join-to-HashAggregate 融合、多键外连接 Hash Join、子计划 Spooling、Top-N 融合与单表析取谓词下推；`runtime.rs` 统一承担查询取消、内存记账、线程预算、算子级 `EXPLAIN ANALYZE` 剖析与 Prometheus 指标输出。
+- **Arrow 列存、MVCC 与可插拔表提供器**：基于 `arrow-array`（60.1）组织列存数据块，实现多版本并发控制（MVCC）、列式 WAL 批量编码、Chunk 级 ZoneMap 过滤、死版本回收（Compaction）与基于 `Arc<RwLock<Engine>>` 的有界并发读线程池；通过 `TableProvider`（`storage/provider.rs`）统一纳管原生 MVCC 表、外部 CSV/TSV/JSONL 文件与临时 Agent 结果句柄。
 - **验证与回归体系**：内置服务级端到端测试、TPC-H / TPC-DS SF1 基准与结果核对器（`verify_service_workload.py`）、基准对比工具（`tools/compare_workload_report.py`）以及仓库契约/CI 守卫。
 
 ## 当前实现程度与边界
@@ -93,7 +102,7 @@ Vela 当前以 **Calcite 前端 + Rust VelaDB 后端** 为唯一默认引擎，�
 | 维度 | 当前状态 | 实际说明与边界 |
 | --- | --- | --- |
 | SQL 覆盖与正确性 | 已验证（SF1 闭环） | 服务化模式通过 TPC-H SF1 22/22 与 TPC-DS SF1 99/99；优化路径与参考路径在空表、重复键、NULL、数值与批边界上持续做对照测试 |
-| 查询优化与可观测性 | 已实现 | 支持实时 `/stats` 驱动的 Calcite CBO、计划/Catalog 缓存与 `X-Vela-Compile-Breakdown` / `/explain` 阶段拆解 |
-| 并发与存储引擎 | 读并发已实现，存储仍为垂直切片 | 已具备列存 MVCC、列式 WAL、ZoneMap、死版本回收与多线程并发读；**尚无独立 Buffer Pool、B-Tree 索引与高并发多写事务控制** |
+| 查询优化、反馈与可观测性 | 已实现 | 支持实时 `/stats` 与 `CardinalityFeedback` 驱动的 Calcite CBO、计划/Catalog 缓存、算子级 `EXPLAIN ANALYZE`、Prometheus 指标与 Agent 原生预检/沙箱端点 |
+| 执行与存储引擎 | 读并发与落盘已实现，存储仍为垂直切片 | 已具备 `RecordBatch` 管线、Bloom+MinMax Runtime Filter、RAII 外部 Spill、可插拔 `TableProvider`、列存 MVCC/WAL/ZoneMap 与多线程并发读；**尚无独立 Buffer Pool、B-Tree 索引与高并发多写事务控制** |
 | 发布与生产边界 | 个人内核工程（未发布） | `veladb` 在 `Cargo.toml` 标注 `publish = false`，定位于个人数据库架构演进与性能实验，不作未验证的持久性或生产 SLA 承诺 |
 {.project-status}

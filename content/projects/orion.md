@@ -2,7 +2,7 @@
 title: "Orion"
 weight: 40
 date: 2026-12-08
-lastmod: 2026-12-08
+lastmod: 2026-12-19
 description: "自托管 TypeScript 多 Agent 深度研究工作台，具备 SQLite 持久化、版本化任务看板、不可变证据收据与独立 Peer Review。"
 topic: "多智能体协作"
 question: "多个 Agent 合写报告，怎样追溯每条结论？"
@@ -24,6 +24,12 @@ highlights:
   - "不可变 SHA-256 证据链 + 独立 Peer Review 门禁，杜绝无来源断言与角色自说自话"
   - "内置论文/公司研究 Studio、多实例并行 Worker、实时健康监控、KaTeX/PDF 导出与离线评测套件"
 related_posts:
+  - title: "深入 Coding Agent Runtime 架构（下）：流式工具流水线、多 Agent 拓扑与 MCP 延迟发现"
+    path: "posts/2026-12-20-coding-agent-streaming-multiagent-and-mcp-discovery.md"
+    note: "以 Orion 的 SQLite 状态机、租约与 A2A/MCP 为例拆解 Coordinator/Swarm 多智能体边界"
+  - title: "深入 Coding Agent Runtime 架构原理：前缀缓存边界、有损记忆压缩与并发安全工具管线"
+    path: "posts/2026-12-20-coding-agent-runtime-architecture-principles.md"
+    note: "对照 Codex、QwenPaw 与 Orion 的上下文压缩与安全执行边界"
   - title: "多 Agent 协同工程实践：从零构建独立 Raft 的协作复盘"
     path: "posts/2026-10-24-raft-standalone-multi-agent-engineering.md"
     note: "多 Agent 编排中的任务拆分、状态收敛与工程边界实践"
@@ -34,6 +40,13 @@ related_posts:
     path: "posts/2026-08-22-codex-agent-runtime-source-notes.md"
     note: "Agent 循环、工具审批与运行时状态机设计拆解"
 releases:
+  - version: "2026-12 · 接入 Norma v1 跨语言契约与 Worktree 缓存对齐"
+    date: "2026-12-19"
+    commit: "736d27b"
+    summary: "在 agent-os 中落地基于 Zod v4 的 Norma v1 跨语言契约校验层，并统一共享工作树缓存配置"
+    changes:
+      - "新增 packages/agent-os/src/norma-contracts.ts 与单元测试，用 Zod v4 Schema 解析与校验 Norma v1 跨语言数据契约（736d27b）"
+      - "接入 orca.yaml 共享工作树缓存脚本，加快多分支并行开发初始化（ee62860、3adf79d）"
   - version: "v0.2 · 核心引擎提速与形式化校验"
     date: "2026-12-08"
     commit: "fe85a80"
