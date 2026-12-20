@@ -30,6 +30,9 @@ benchmark:
     - { name: "TPC-H", sample: "全部 22 条查询", before: 17.75, after: 10.16 }
     - { name: "TPC-DS", sample: "两轮均完成的 96 条查询", before: 112.66, after: 67.47 }
 related_posts:
+  - title: "从单机原型到 Agent 原生分析引擎：Vela 架构演进、实测与下一阶段 Roadmap"
+    path: "posts/2026-12-20-vela-engine-roadmap-and-agent-native-analytics.md"
+    note: "完整沉淀 684da85 架构演进、TPC-H SF1 与微基准实测，以及 V2 持续演进 Roadmap"
   - title: "Calcite 的代价与物理属性"
     path: "posts/2026-09-02-dive-calcite-cost-and-traits.md"
     note: "理解 Calcite CBO 规划器与物理属性派生的设计取舍"

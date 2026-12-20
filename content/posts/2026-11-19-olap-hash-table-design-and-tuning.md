@@ -1,7 +1,7 @@
 ---
 title: "【源码】OLAP 引擎里的 Hash Table：规模拐点、冲突演化、Rehash 消除与算子分化"
 date: 2026-11-19T00:00:00+08:00
-lastmod: 2026-11-19T00:00:00+08:00
+lastmod: 2026-12-20T14:25:00+08:00
 slug: "olap-hash-table-design-and-tuning"
 categories:
   - 数据库
@@ -415,7 +415,26 @@ Join 算子的优化围绕“一次性精雕细琢 Build，换取亿级 Probe �
 
 ---
 
-## 六、源码基线与参考索引
+## 六、受控实测补充：16-way SSE2 SwissTable 与同机 AVX2 vs AVX-512 降频边界
+
+前面从六套工业引擎源码归纳出两个关键判断：一是 **SIMD 控制字节组探查 + 空槽消除**能让开放寻址哈希表在高负载与删改混合下压住探测链长；二是**并非向量位宽越宽就越快**——工业界哈希表（Abseil SwissTable、`phmap`、`hashbrown`）几乎全部停在 128-bit SSE2 / NEON（16 槽一组），而非盲目上 512-bit AVX-512。
+
+为了在同一台 Skylake-X 服务器（Intel Xeon Platinum 8163，GCC 9.2.1）上拿到第一手量化证据，我们在 [`xlab/labs/hashmap`](https://github.com/LiShuMing/xlab/tree/main/labs/hashmap) 中手写了一版完整的 16-way SSE2 `SwissMap`（`maps/maps.h`，7-bit H2 控制字节 + 尾部镜像 16 字节消除越界分支 + Abseil `A + B <= 16` 空槽消除 + 120 万次差分正确性测试全绿），并与同机 `labs/lowlevel/simd` 的多指令集微基准对照：
+
+![受控实测：16-way SSE2 SwissTable 延迟对比与 Skylake-X 上 AVX2 反超 AVX-512 的降频边界](/images/diagrams/db-swisstable-and-simd-downclock-bench.svg)
+
+| 负载场景（`labs/hashmap`，quick 72 jobs） | `std::unordered_map` (ns/op) | `linear` (ns/op) | **`swiss` 16-way SSE2 (ns/op)** | `swiss` vs `std` | 探针统计与机制解释 |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| `build-reserved / uint64`（`n=4096`） | `105.58` | `18.51` | **`12.62`** | **`8.37×`** | 连续数组无节点 `malloc`，16 字节组探查一次滤掉空槽与错指纹 |
+| `churn / uint64`（持续插删混合） | `70.90` | `34.99` | **`14.17`** | **`5.00×`** | Abseil `A+B <= 16` 空槽消除把删掉的槽直接还回 `kEmpty`，较 `linear` 快 **`2.47×`** |
+| `lookup / short256`（0% 命中未查到） | `46.68` | `40.01` | **`14.67`** | **`3.18×`** | `linear` `mean_probes=2.60`（最大 24），`swiss` 压到 **`1.004`**（最大 2），几乎零假阳性 |
+| `lookup / short256`（50% 命中） | `52.98` | `40.07` | **`27.52`** | **`1.93×`** | `mean_probes=1.002`（vs `linear` `2.01`） |
+
+再看同机 `labs/lowlevel/simd/src/simd/float_simd.cpp` 测出的粒子力场单精度浮点算子（数值误差验证 \(\le 2.38 \times 10^{-7}\)）：`scalar_aos` `4.62 GFLOP/s`（`1.00×`）→ `sse_soa` `21.28 GFLOP/s`（`4.61×`）→ **`avx2_fma_soa` `35.85 GFLOP/s`（`7.77×`）** → `avx512_fma_soa` 反而回落到 **`35.05 GFLOP/s`（`7.59×`，慢了 2.3%）**。在 Skylake-X 架构上，一旦触发重度 512-bit 浮点指令，核心会进入 AVX-512 降频档位，且开方/除法端口吞吐未随位宽等比翻倍。放到哈希表场景里同理：16 字节组正好对应一条 64B 缓存行的 1/4（4 组一缓存行），用零降频风险的 128-bit `_mm_cmpeq_epi8 + _mm_movemask_epi8` 就能把探测均值钉在 `1.004`；硬塞 AVX-512 不仅会引入更高频率降档风险，还会把跨组尾部镜像开销和单组假阳性概率一并放大。
+
+---
+
+## 七、源码基线与参考索引
 
 本文所有数据结构布局、阈值常量与控制流均对照以下开源仓库核验：
 
@@ -428,3 +447,4 @@ Join 算子的优化围绕“一次性精雕细琢 Build，换取亿级 Probe �
 | **Apache DataFusion** | `a4b8198c` | `datafusion/physical-plan/src/aggregates/group_values/mod.rs`、`single_group_by/primitive.rs`、`multi_group_by/mod.rs`、`joins/join_hash_map.rs`、`joins/array_map.rs`、`windows/bounded_window_agg_exec.rs` |
 | **LingoDB** | `fab813e8` | `src/runtime/PreAggregationHashtable.cpp`、`src/runtime/LazyJoinHashtable.cpp`、`include/lingodb/runtime/helpers.h` |
 | **ClickHouse**（上游设计对照） | 公开上游与 Doris 继承源码对照 | `src/Common/HashTable/HashTable.h`、`TwoLevelHashTable.h`、`StringHashTable.h`、`FixedHashTable.h`、`src/Common/Allocator.h`（`MMAP_THRESHOLD` / `mremap`） |
+| **xlab 实测底座** | `14f88a5` / `ced1552` | `labs/hashmap/maps/maps.h`（`SwissMap`）、`labs/hashmap/RESULTS.md`、`labs/lowlevel/simd/src/simd/float_simd.cpp`（复现：`python3 tools/lab.py bench hashmap && python3 tools/lab.py bench lowlevel`） |

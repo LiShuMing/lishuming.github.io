@@ -2,7 +2,7 @@
 title: "从单机侵入式 LRU 到大模型分布式 KV 记忆池：C++ 缓存内核与 AI 时代的架构演进"
 slug: "intrusive-cpp-cache-and-llm-kvcache-evolution"
 date: 2026-11-18T23:15:00+08:00
-lastmod: 2026-11-18T23:15:00+08:00
+lastmod: 2026-12-20T14:25:00+08:00
 categories:
   - 数据库
   - AI Infra
@@ -224,7 +224,28 @@ struct RadixKVNode {
 
 ---
 
+## 六、确定性轨迹受控实测：为什么没有“通吃一切负载”的淘汰算法？
+
+回到单机缓存算法选型本身，我们在 [`xlab/labs/cache`](https://github.com/LiShuMing/xlab/tree/main/labs/cache)（commit `ced1552`）中用确定性访问轨迹（`seed=20261108`，42 组策略×容量×负载矩阵）在 Intel Xeon Platinum 8163 上横向对比了 `FIFO`、`LRU`、`SLRU`、`W-TinyLFU`（含 4-bit Count-Min Sketch 准入过滤器）、`ARC`（幽灵链表自适应分区）与 `LFU` 六种策略在 `capacity=256` 下的点查命中率与维护延迟：
+
+![缓存淘汰与准入策略实测分化：scan_mix、hot_shift 与 recency_bursts 下的点查命中率与维护开销权衡](/images/diagrams/sys-cache-policies-workload-matrix-bench.svg)
+
+| 淘汰/准入策略 | `scan_mix` 点查命中率 | `hot_shift` 点查命中率 | `recency_bursts` 点查命中率 | `scan_mix` 中位延迟 (ns/op) | 额外元数据代价 |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| `FIFO` | `85.57%` | `75.41%` | **`75.00%`** | **`118.4`** | 无额外结构 |
+| `LRU` | `85.57%` | **`80.60%`** | **`75.00%`** | `130.2` | 双向链表 |
+| `SLRU (p80%)` | `92.67%` | `66.36%` | `9.38%` | `169.9` | 试用/保护双段链表 |
+| `W-TinyLFU (w1% p80%)` | `93.92%` | `32.47%` | `14.06%` | `229.7` | `2,048 B` Sketch（拦截 3,593 次污染写） |
+| **`ARC`** | **`94.42%`** | `78.28%` | `74.23%` | `227.3` | 256 条幽灵历史（`history_entries=256`） |
+| `LFU` | `94.40%` | `22.60%` | `9.38%` | `347.5` | 频次堆/桶（历史包袱最重） |
+
+三类典型负载把算法边界切得一清二楚：
+- **带全表扫描的混合点查（`scan_mix`）**：`LRU` 和 `FIFO` 被一次性扫描页洗劫，点查命中率停在 `85.57%`；而 `ARC`（`94.42%`）和 `W-TinyLFU`（`93.92%`，准入过滤直接拒绝 `3,593` 次低频扫描准入）双双稳住近 **+8.9 个百分点**的命中优势，代价是单次维护延迟比 `LRU` 多花约 `97–100 ns`。
+- **热点漂移与突发短期访问（`hot_shift` & `recency_bursts`）**：依赖历史频次或高保护段门槛的策略瞬间暴露软肋——在 `recency_bursts` 下，`LFU`（`9.38%`）、`SLRU`（`9.38%`）与窗口仅 `1%` 的 `W-TinyLFU`（`14.06%`，拒绝 `6,348` 次新突发键）集体失灵，反倒是最朴素的 `FIFO`/`LRU` 稳稳拿下 `75.0%`；而靠幽灵队列动态在“近期”与“高频”之间滑动配额的 `ARC`，在三类负载里同时守住了 `94.4% / 78.3% / 74.2%`，展现出了最均衡的抗漂移弹性（一键复现：`python3 tools/lab.py bench cache`）。
+
+---
+
 > **参考资料与公开信息基线**
 > - **阿里云 Tair 与 Tair KVCache 公开资料**：GitHub 开源仓库 `alibaba/tair-kvcache`（包含全局元数据管理服务 **Tair KVCache Manager / KVCM** 两阶段写入协议、注意力前缀/滑窗/混合模型匹配、多租户 `Instance Group` 回收设计文档及 **HiSim** 推理仿真系统）· 阿里云官方文档（云数据库 Tair 持久内存型 `tair.scm` 架构、`TairVector` 向量检索与语义缓存实践、Tair KVCache 分级存储介绍）。
 > - **大模型 KV Cache 开源与学术生态**：Qin et al., *Mooncake: A KVCache-centric Disaggregated Architecture for LLM Serving* (FAST 2025 Best Paper, `kvcache-ai/Mooncake`) · Zheng et al., *SGLang: Efficient Execution of Structured Language Model Programs* (`RadixAttention` & `HiCache` 分层缓存设计) · Liu et al., *CacheGen* & **LMCache** (`LMCache/LMCache`) · **NVIDIA Dynamo** & **NIXL (NVIDIA Inference Xfer Library)** 开源技术文档。
-> - **高性能 C++ 缓存内核设计**：Berg et al., *The CacheLib Caching Engine: Design and Experiences at Scale* (OSDI 2020, Meta `facebook/CacheLib`) · **RocksDB** `ShardedLRUCache` 与无锁 `HyperClockCache` 源码（`cache/clock_cache.cc`）· **Dragonfly** (`dragonflydb/dragonfly`) Shared-Nothing 架构与 Dash Table 设计论文。
+> - **高性能 C++ 缓存内核设计**：Berg et al., *The CacheLib Caching Engine: Design and Experiences at Scale* (OSDI 2020, Meta `facebook/CacheLib`) · **RocksDB** `ShardedLRUCache` 与无锁 `HyperClockCache` 源码（`cache/clock_cache.cc`）· **Dragonfly** (`dragonflydb/dragonfly`) Shared-Nothing 架构与 Dash Table 设计论文 · 确定性缓存策略实测代码见 [`xlab/labs/cache`](https://github.com/LiShuMing/xlab/tree/main/labs/cache)（commit `ced1552`、`RESULTS.md`）。

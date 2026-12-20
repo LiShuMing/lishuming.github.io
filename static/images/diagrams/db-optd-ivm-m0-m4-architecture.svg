@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 760" width="1440" height="760">
+<defs>
+  <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#1D4ED8"/>
+  </marker>
+  <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+    <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#0F766E"/>
+  </marker>
+</defs>
+
+<rect width="1440" height="760" fill="#FAF9F5"/>
+
+<!-- Title & Subtitle -->
+<text x="36" y="42" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="21" font-weight="600" fill="#0F172A">optd-incremental-sql 端到端增量链路：五个非增量瓶颈的定位与消除（M0–M4 → M5）</text>
+<text x="36" y="66" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="13" fill="#64748B">数据沿 ①→⑤ 流动：红框为演进前吞噬 O(|Δ|) 收益的真实瓶颈，绿框为 M0–M4 落地机制，虚线黄框指向 M5 下一轮首要靶点</text>
+
+<rect x="38" y="91" width="420" height="256" rx="12" fill="#0F172A" opacity="0.05"/>
+<rect x="36" y="88" width="420" height="256" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+<path d="M 48 88 H 444 Q 456 88 456 100 V 128 H 36 V 100 Q 36 88 48 88 Z" fill="#F1F5F9"/>
+<line x1="36" y1="128" x2="456" y2="128" stroke="#E2E8F0" stroke-width="1"/>
+<circle cx="58" cy="108" r="11" fill="#1D4ED8"/>
+<text x="58" y="113" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12" font-weight="600" fill="#FFFFFF" text-anchor="middle">1</text>
+<text x="76" y="113" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="15" font-weight="600" fill="#0F172A">数据摄取与事务暂存</text>
+<rect x="362" y="97" width="82" height="22" rx="11" fill="#DBEAFE"/>
+<text x="403.0" y="112" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" fill="#1E40AF" text-anchor="middle">M1 + R08</text>
+<rect x="50" y="140" width="392" height="85" rx="8" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.2"/>
+<text x="60" y="157" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" fill="#B91C1C">演进前瓶颈</text>
+<text x="60" y="175" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#7F1D1D" text-anchor="start">• SF0.01 中 73.2% 耗时在 SQL VALUES 文本解析</text>
+<text x="60" y="194" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#7F1D1D" text-anchor="start">• 40 块分批事务暂存反复深拷贝，复杂度 O(K²)</text>
+<text x="60" y="213" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#7F1D1D" text-anchor="start">• Iceberg 增量刷新重扫新旧快照全部 Parquet 文件</text>
+<line x1="246.0" y1="229" x2="246.0" y2="243" stroke="#0F766E" stroke-width="2" marker-end="url(#arrow-teal)"/>
+<rect x="50" y="249" width="392" height="85" rx="8" fill="#F0FDF4" stroke="#5EEAD4" stroke-width="1.4"/>
+<text x="60" y="266" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" fill="#0F766E">M0–M4 落地机制与实测效果</text>
+<text x="60" y="284" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#0F172A" text-anchor="start">• Bag::add_in_place 原地增量合并，降为 O(N)</text>
+<text x="60" y="303" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#0F172A" text-anchor="start">• ingest_batch 列式摄取跳过解析，实测加速 9.44×</text>
+<text x="60" y="322" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#0F172A" text-anchor="start">• Iceberg Manifest-Diff 跳过未变更文件 (reused=3/4)</text>
+<rect x="512" y="91" width="420" height="256" rx="12" fill="#0F172A" opacity="0.05"/>
+<rect x="510" y="88" width="420" height="256" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+<path d="M 522 88 H 918 Q 930 88 930 100 V 128 H 510 V 100 Q 510 88 522 88 Z" fill="#F1F5F9"/>
+<line x1="510" y1="128" x2="930" y2="128" stroke="#E2E8F0" stroke-width="1"/>
+<circle cx="532" cy="108" r="11" fill="#1D4ED8"/>
+<text x="532" y="113" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12" font-weight="600" fill="#FFFFFF" text-anchor="middle">2</text>
+<text x="550" y="113" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="15" font-weight="600" fill="#0F172A">DML 选择器与块剪枝</text>
+<rect x="846" y="97" width="72" height="22" rx="11" fill="#DBEAFE"/>
+<text x="882.0" y="112" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" fill="#1E40AF" text-anchor="middle">M2 剪枝</text>
+<rect x="524" y="140" width="392" height="85" rx="8" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.2"/>
+<text x="534" y="157" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" fill="#B91C1C">演进前瓶颈</text>
+<text x="534" y="175" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#7F1D1D" text-anchor="start">• DELETE / UPDATE 构造旧行像必须全表扫 MemTable</text>
+<text x="534" y="194" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#7F1D1D" text-anchor="start">• 65,536 行表改 1 行仍全扫 65,536 行，破坏增量契约</text>
+<text x="534" y="213" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#7F1D1D" text-anchor="start">• 目标表更新前触发完整 RowMap 展平拷贝</text>
+<line x1="720.0" y1="229" x2="720.0" y2="243" stroke="#0F766E" stroke-width="2" marker-end="url(#arrow-teal)"/>
+<rect x="524" y="249" width="392" height="85" rx="8" fill="#F0FDF4" stroke="#5EEAD4" stroke-width="1.4"/>
+<text x="534" y="266" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" fill="#0F766E">M0–M4 落地机制与实测效果</text>
+<text x="534" y="284" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#0F172A" text-anchor="start">• RowTable 启用 Inexact Col-0 过滤下推（浮/嵌套排除）</text>
+<text x="534" y="303" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#0F172A" text-anchor="start">• StateDirectory::first_matching O(log B) 二分定位</text>
+<text x="534" y="322" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#0F172A" text-anchor="start">• 65K 表点改扫描降至 1 行；不存在键扫描为 0 行</text>
+<rect x="986" y="91" width="420" height="256" rx="12" fill="#0F172A" opacity="0.05"/>
+<rect x="984" y="88" width="420" height="256" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+<path d="M 996 88 H 1392 Q 1404 88 1404 100 V 128 H 984 V 100 Q 984 88 996 88 Z" fill="#F1F5F9"/>
+<line x1="984" y1="128" x2="1404" y2="128" stroke="#E2E8F0" stroke-width="1"/>
+<circle cx="1006" cy="108" r="11" fill="#1D4ED8"/>
+<text x="1006" y="113" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12" font-weight="600" fill="#FFFFFF" text-anchor="middle">3</text>
+<text x="1024" y="113" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="15" font-weight="600" fill="#0F172A">增量规划与自适应门控</text>
+<rect x="1286" y="97" width="106" height="22" rx="11" fill="#DBEAFE"/>
+<text x="1339.0" y="112" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" fill="#1E40AF" text-anchor="middle">R09a / R09b</text>
+<rect x="998" y="140" width="392" height="85" rx="8" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.2"/>
+<text x="1008" y="157" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" fill="#B91C1C">演进前瓶颈</text>
+<text x="1008" y="175" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#7F1D1D" text-anchor="start">• 每条 SQL 重建 DataFusion 会话注册 ~300 内置 UDF</text>
+<text x="1008" y="194" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#7F1D1D" text-anchor="start">• Filter / Projection 每轮逐批重编译物理表达式</text>
+<text x="1008" y="213" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#7F1D1D" text-anchor="start">• 缺乏基于历史实测的增量 vs 重算代价模型</text>
+<line x1="1194.0" y1="229" x2="1194.0" y2="243" stroke="#0F766E" stroke-width="2" marker-end="url(#arrow-teal)"/>
+<rect x="998" y="249" width="392" height="85" rx="8" fill="#F0FDF4" stroke="#5EEAD4" stroke-width="1.4"/>
+<text x="1008" y="266" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" fill="#0F766E">M0–M4 落地机制与实测效果</text>
+<text x="1008" y="284" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#0F172A" text-anchor="start">• OnceLock&lt;SessionState&gt; 进程级复用 + 独立隔离目录</text>
+<text x="1008" y="303" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#0F172A" text-anchor="start">• R09b 预编译可复用一元 ExecutionTemplates</text>
+<text x="1008" y="322" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#0F172A" text-anchor="start">• R09a RefreshPolicy：严格增量默认，Adaptive 可选</text>
+<line x1="456" y1="230" x2="506" y2="230" stroke="#1D4ED8" stroke-width="2.4" marker-end="url(#arrow-blue)"/>
+<text x="483" y="220" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" fill="#1D4ED8" text-anchor="middle">净变更</text>
+<text x="483" y="248" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="11" fill="#475569" text-anchor="middle">Z-Set</text>
+<line x1="930" y1="230" x2="980" y2="230" stroke="#1D4ED8" stroke-width="2.4" marker-end="url(#arrow-blue)"/>
+<text x="957" y="220" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" fill="#1D4ED8" text-anchor="middle">旧/新像</text>
+<text x="957" y="248" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="11" fill="#475569" text-anchor="middle">Delta</text>
+<path d="M 1194 344 V 370 H 363 V 394" fill="none" stroke="#1D4ED8" stroke-width="2.4" marker-end="url(#arrow-blue)"/>
+<rect x="660" y="357" width="236" height="24" rx="12" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1"/>
+<text x="778" y="373" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12" font-weight="600" fill="#1D4ED8" text-anchor="middle">已校验严格增量计划 / 预编译模板</text>
+<rect x="38" y="401" width="654" height="332" rx="12" fill="#0F172A" opacity="0.05"/>
+<rect x="36" y="398" width="654" height="332" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+<path d="M 48 398 H 678 Q 690 398 690 410 V 438 H 36 V 410 Q 36 398 48 398 Z" fill="#F1F5F9"/>
+<line x1="36" y1="438" x2="690" y2="438" stroke="#E2E8F0" stroke-width="1"/>
+<circle cx="58" cy="418" r="11" fill="#1D4ED8"/>
+<text x="58" y="423" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12" font-weight="600" fill="#FFFFFF" text-anchor="middle">4</text>
+<text x="76" y="423" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="15" font-weight="600" fill="#0F172A">有状态 Z-Set 增量算子与列式聚合快路径</text>
+<rect x="604" y="407" width="74" height="22" rx="11" fill="#DBEAFE"/>
+<text x="641.0" y="422" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" fill="#1E40AF" text-anchor="middle">M4a 向量化</text>
+<rect x="50" y="450" width="626" height="66" rx="8" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.2"/>
+<text x="60" y="467" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" fill="#B91C1C">演进前瓶颈</text>
+<text x="60" y="485" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#7F1D1D" text-anchor="start">• 每组 5 聚合触发 64×5×2=640 次 arrow::compute::take 与堆装箱 Accumulator</text>
+<text x="60" y="504" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#7F1D1D" text-anchor="start">• 聚合输出先拼 Vec&lt;ScalarValue&gt; 再构 RecordBatch、最后二次转回 Bag</text>
+<line x1="363.0" y1="520" x2="363.0" y2="534" stroke="#0F766E" stroke-width="2" marker-end="url(#arrow-teal)"/>
+<rect x="50" y="540" width="626" height="85" rx="8" fill="#F0FDF4" stroke="#5EEAD4" stroke-width="1.4"/>
+<text x="60" y="557" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" fill="#0F766E">M0–M4 落地机制与实测效果</text>
+<text x="60" y="575" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#0F172A" text-anchor="start">• M4a 原生列式累加器：FastCount / FastIntSum / FastUIntSum / FastDecimal128Sum</text>
+<text x="60" y="594" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#0F172A" text-anchor="start">• 每组仅提取一次 Key 标量，Bag::from_signed_rows 零往返直出符号增量</text>
+<text x="60" y="613" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#0F172A" text-anchor="start">• 保留严格可撤回 MIN/MAX 有序计数索引、COUNT DISTINCT 零交叉与精确数值契约</text>
+<rect x="50" y="635" width="626" height="83" rx="8" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.3" stroke-dasharray="5,3"/>
+<text x="60" y="652" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" fill="#B45309">M5 首要靶点（10% 变更率实测暴露）</text>
+<text x="60" y="670" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.2" font-weight="400" fill="#78350F" text-anchor="start">• 同列 MIN(val)/MAX(val)/COUNT(DISTINCT val) 目前维护 3 棵独立 OrderedValues 树（重建 ~180 ms）</text>
+<text x="60" y="688" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.2" font-weight="400" fill="#78350F" text-anchor="start">• 下一步：按 (group, arg_expr) 共享单棵有序计数索引（≈3× 降耗）+ R07b 算子状态持久化免重放</text>
+<rect x="752" y="401" width="654" height="332" rx="12" fill="#0F172A" opacity="0.05"/>
+<rect x="750" y="398" width="654" height="332" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+<path d="M 762 398 H 1392 Q 1404 398 1404 410 V 438 H 750 V 410 Q 750 398 762 398 Z" fill="#F1F5F9"/>
+<line x1="750" y1="438" x2="1404" y2="438" stroke="#E2E8F0" stroke-width="1"/>
+<circle cx="772" cy="418" r="11" fill="#1D4ED8"/>
+<text x="772" y="423" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12" font-weight="600" fill="#FFFFFF" text-anchor="middle">5</text>
+<text x="790" y="423" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="15" font-weight="600" fill="#0F172A">原子提交、块级检查点与 M0 全链路可观测</text>
+<rect x="1286" y="407" width="106" height="22" rx="11" fill="#DBEAFE"/>
+<text x="1339.0" y="422" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" fill="#1E40AF" text-anchor="middle">R07a/c + M0</text>
+<rect x="764" y="450" width="626" height="66" rx="8" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.2"/>
+<text x="774" y="467" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" fill="#B91C1C">演进前瓶颈</text>
+<text x="774" y="485" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#7F1D1D" text-anchor="start">• RowBlocks::same_contents 对 128 个未变块全量排序比较，独占 ~15 ms 提交延迟</text>
+<text x="774" y="504" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#7F1D1D" text-anchor="start">• v1 检查点全表展平写 ~1.07 MB；幂等重试线性扫描历史 Manifest 链</text>
+<line x1="1077.0" y1="520" x2="1077.0" y2="534" stroke="#0F766E" stroke-width="2" marker-end="url(#arrow-teal)"/>
+<rect x="764" y="540" width="626" height="85" rx="8" fill="#F0FDF4" stroke="#5EEAD4" stroke-width="1.4"/>
+<text x="774" y="557" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" fill="#0F766E">M0–M4 落地机制与实测效果</text>
+<text x="774" y="575" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#0F172A" text-anchor="start">• M4a Arc::ptr_eq O(1) 跳过共享块，65K 单行 E2E 提交从 19.86 ms 降至 5.64 ms（3.52×）</text>
+<text x="774" y="594" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#0F172A" text-anchor="start">• M2 optd-sql-database/2 不可变块检查点：仅写 1,242 B（复用 65,535 行，降 860× 写放大）</text>
+<text x="774" y="613" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.5" font-weight="400" fill="#0F172A" text-anchor="start">• M2 Manifest O(1) receipt_index（历史重试 1 次读）+ 两屏障 SIGKILL 原子崩溃恢复</text>
+<rect x="764" y="635" width="626" height="83" rx="8" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.3"/>
+<text x="774" y="652" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" fill="#1D4ED8">M0 全链路可观测与受控验证闭环（驱动每轮演进）</text>
+<text x="774" y="670" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.2" font-weight="400" fill="#1E3A8A" text-anchor="start">• PhaseTracker + 原子 progress.jsonl（超时仍保留精确阶段现场）+ EXPLAIN ANALYZE</text>
+<text x="774" y="688" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="12.2" font-weight="400" fill="#1E3A8A" text-anchor="start">• R10a 结构化规模回归守卫 + R10c 全量/增量受控配对基准 + 仓内零 CDN Report v2</text>
+<line x1="690" y1="560" x2="746" y2="560" stroke="#1D4ED8" stroke-width="2.4" marker-end="url(#arrow-blue)"/>
+<text x="720" y="544" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" fill="#1D4ED8" text-anchor="middle">输出 Δ</text>
+<text x="720" y="578" font-family="Noto Sans SC, DejaVu Sans, sans-serif" font-size="11" font-weight="600" fill="#0F766E" text-anchor="middle">0.71 ms</text>
+</svg>

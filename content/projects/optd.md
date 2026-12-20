@@ -23,6 +23,9 @@ highlights:
   - "重点构建 optd-incremental / optd-incremental-sql：严格带符号多重集语义的增量物化视图引擎，完成 M0–M4 性能与工程演进"
   - "支持列式累加器快路径、OpenIVM 风格自适应刷新代价模型（R09a）、v2 不可变块级检查点、Iceberg Manifest-Diff 跳过与全量/增量受控配对基准"
 related_posts:
+  - title: "从理论 O(|Δ|) 到端到端 5.6ms：optd 增量物化视图的 M0–M4 演进、OpenIVM 对标与 M5+ 路线图"
+    path: "posts/2026-12-20-optd-incremental-sql-evolution-m0-m4-and-openivm.md"
+    note: "拆解 M0–M4 五个非增量瓶颈的定位与消除、OpenIVM 横向对标、bench-release 受控数据与 M5+ 演进蓝图"
   - title: "从零实现一个 Cascades Optimizer：optd 全链路源码剖析"
     path: "posts/2026-09-01-dive-optd-cascades-optimizer.md"
     note: "沿一条 SQL 拆解 optd 的 Memo、规则匹配、异步搜索与自适应反馈"
@@ -112,3 +115,21 @@ releases:
 | 演进中的高级算子与收尾项 | 进行中 / 待完成（8 in_progress / 6 pending） | 方差/标准差可撤回聚合与浮点契约（R03d–e）、Mark Join、非等值范围连接索引、完整窗口物理维护与长跑随机化验证仍在持续推进 |
 | 定位与使用边界 | 研究与工程验证框架（MIT） | 面向优化器与增量计算机制验证与量化剖析，不建议直接作为生产核心数据库使用 |
 {.project-status}
+
+## 关键实测里程碑与 M5+ 持续演进 Roadmap
+
+在 `--profile bench-release` 受控配对基准与 SF0.01 真实数据集复验中，M0–M4 演进已验证四项核心进展（详见 [M0–M4 演进与 OpenIVM 对标复盘]({{< relref "2026-12-20-optd-incremental-sql-evolution-m0-m4-and-openivm.md" >}})）：
+
+- **65,536 行单行 `UPDATE` 端到端持久化提交**：从 M3 的 `19.86 ms` 降至 M4 的 **`5.64 ms`（3.52×）**；纯 IVM 维护稳定在 **`0.71 ms`**（比全量 SQL 重算 `4.03 ms` 快 **5.7×**），单行变更仅扫描 1 行、落盘 `1,242 B`（复用 65,535 行历史块，写放大压缩约 860×）。
+- **32 列 × 10,000 行宽表导入**：列式 `SqlSession::ingest_batch` 绕开 SQL 文本解析，从 `2,341.3 ms` 压到 **`247.9 ms`（9.44× 加速，40,336 行/s）**，全表展平次数为 `0`。
+- **Iceberg Manifest-Diff 文件级跳过（`R08`）**：多文件表追加新 Parquet 文件时 100% 复用历史不可变文件（`reused_files = 3 / 4`、`decoded_files = 1`）。
+- **SF0.01 TPC-H 端到端闭环（`sql_database / relational_core`）**：完成率从历史基线 `f6c12a3` 的 **6/22** 推进至 **22/22（100% 完成，0 超时）**，Q21 从 `551.6 s` 降至 `66.5 s`。
+
+基于受控实测暴露的两大剩余瓶颈（同列多不可逆聚合重复构建 3 棵 `OrderedValues` 树、以及 SF0.01 重启回放占 8.9%）与 OpenIVM 对标启示，后续迭代按四个波次持续推进：
+
+| 波次 | 目标能力与台账映射 | 核心杠杆与验收方向 |
+| :--- | :--- | :--- |
+| **M5a（最高 ROI）** | 同列 `MIN`/`MAX`/`COUNT(DISTINCT)` 共享单棵 `OrderedValues`；`R07b` 算子状态版本化持久化与有界回放 | 预计将 1%–10% 变更率及状态重建开销压低 ~3×，并消除干净检查点 `reopen()` 全量表重放 |
+| **M5b（存储闭环）** | `R07c` 可达性保护 Compaction / GC 与 Delta Manifest；视图输出 `view_blocks` 切入 v2 块级复用 | 防止长跑历史块膨胀且零误删，把 65K E2E 提交延迟从 `5.64 ms` 继续压向 `1.5–2.5 ms` |
+| **M5c（逻辑优化与湖仓）** | PK/FK 约束感知的 Join 增量项剪枝（对标 `openivm_fk_pruning`）与 `N`-term 望远镜展开；`R08` Iceberg Delete File 认证与基准切换 `ingest_batch` | 将星型多路 Join 增量项由 `2^k - 1` 压回线性规模，补齐湖仓真实删除语义并打通 SF0.01 TPC-DS 余下超时查询 |
+| **M6（编排与表达力）** | `R12` MV-on-MV 依赖 DAG 级联刷新；补齐 `R03d/e`、`R04b/c`、`R05a/b` 严格算子与 `R10b` 长跑随机化崩溃压测 | 支持多层物化视图原子级联刷新、完整分区窗口/Top-K/方差与长跑随机化正确性验证 |

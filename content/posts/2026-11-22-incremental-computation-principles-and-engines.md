@@ -1,7 +1,7 @@
 ---
 title: "从两个增量实验到云数仓内核：DBSP、TVR 与 Dynamic Table 的实现原理与演进图谱"
 date: 2026-11-22T16:30:00+08:00
-lastmod: 2026-11-22T16:30:00+08:00
+lastmod: 2026-12-20T14:25:00+08:00
 slug: "incremental-computation-principles-and-engines"
 categories:
   - 数据库
@@ -249,11 +249,33 @@ Apache Doris 围绕 **MTMV（异步物化视图）** 走出了一条极具务实
 
 ---
 
+## 七、零依赖 Rust DBSP 原型实测：消除 \(O(N)\) 克隆与 Spine 二项堆增量连接
+
+前文总结的“状态最小化、原子回退与有序增量 Trace”三条原则，随后在 [`xlab/labs/ivm/rust`](https://github.com/LiShuMing/xlab/tree/main/labs/ivm/rust) 中落成了一套零外部 crate 依赖的 Rust DBSP 微核（commit `3c52e7b`），并在 Intel Xeon Platinum 8163 上针对 `TimeSeries` 范围聚合与 `Spine<K, V>` 双线性增量连接跑完了规模扩展实测（每批增量 \(|\delta| = 16\)）：
+
+![零依赖 Rust DBSP 原型实测：TimeSeries 范围查询提速 177×，Spine 增量连接提速 139.6×](/images/diagrams/db-rust-dbsp-timeseries-and-spine-bench.svg)
+
+| 实验模块 | 数据规模 \(N\) | 增量维护 / 单步耗时 (µs) | 增量查询 (µs) | 全量扫描 / 全量 Join (µs) | 实测加速比 | 关键机制 |
+| :--- | ---: | ---: | ---: | ---: | ---: | :--- |
+| **`TimeSeries`**（`time_series.rs`） | `1,000` | `48.56` | `0.82` | `6.65` | `8.1×` | 仅重算受影响时间戳桶并维护 RadixTree（访问 20 节点） |
+| **`TimeSeries`**（`time_series.rs`） | `10,000` | `53.53` | `1.36` | `41.77` | `30.7×` | 消除整表 `self.input.clone()` 后写入近乎水平 |
+| **`TimeSeries`**（`time_series.rs`） | **`50,000`** | **`61.84`** | **`1.73`** | **`305.42`** | **`177.0×`** | 仅访问 30 个 Radix 节点，全程保持异常原子性 |
+| **`Spine IncrementalJoin`**（`spine.rs`） | `500` | `61.92` | — | `944.63` | `15.3×` | 二项堆几何合并（6 层 / 36 次 Compaction） |
+| **`Spine IncrementalJoin`**（`spine.rs`） | `1,500` | `104.60` | — | `6,738.16` | `64.4×` | 精确求值 \(\Delta L \bowtie R_{\text{old}} + L_{\text{old}} \bowtie \Delta R + \Delta L \bowtie \Delta R\) |
+| **`Spine IncrementalJoin`**（`spine.rs`） | **`3,000`** | **`175.91`** | — | **`24,554.41`** | **`139.6×`** | 50 批次随机插删与全量 `ZSet::join` 差分对拍零误差 |
+
+两组代码实现各验证了一条实战中极易疏忽的细节：
+1. **错误原子性不需要以 `O(N)` 全量克隆为代价**：早先 `TimeSeries::apply_batch` 为防负权重或 `i64` 溢出破坏状态，每次事务都先 `self.input.clone()` 整张 `ZSet`——这会把增量更新复杂度打回 \(O(N)\)。改造后改为两阶段提交：先在临时 `BTreeMap` 中对受影响的 \(|\delta|\) 个键值做预检与合并计算（确认无负重与溢出后再落入 RadixTree 与底表），复杂度压回严格 \(O(|\delta| \log N)\)，规模放大 50 倍（`1k → 50k`）时单批更新耗时只微涨了 `27%`（`48.56 → 61.84 µs`）。
+2. **用二项堆几何合并（Binomial-Heap Spine）模拟 LSM-Trace**：`spine.rs` 不在每批增量到来时把整张索引拍平重建，而是按 `2^k` 层级维护有序 `IndexedBatch<K, V>` 槽位，查询时只对少量有序层做游标 `seek_key` 归并权重——用 280 行纯标准库 Rust 就把 Feldera/Differential Dataflow 里的 `Spine` 均摊思想跑出了 `139.6×` 的实测优势（一键复现：`python3 tools/lab.py bench ivm`）。
+
+---
+
 ## 参考资料与源码基线
 
 ### 个人实验源码基线
 - **`optd-incremental` / `optd-incremental-sql`**：基于 `optd` 与 DataFusion 的 Rust 增量维护实验（本地基线 `f201a6e`，核心模块：`optd-incremental/src/rules.rs`、`optd-incremental-sql/src/planner/incremental_optimizer.rs`、`optd-incremental-sql/src/state_directory.rs`，状态复盘见 `docs/src/incremental/rfc_state_management.md`）。
 - **`vela-dbsp`**：基于 Python、Cascades 优化器、PyIceberg v2 与 DuckDB 1.1.3 对拍的 DBSP 增量实验（本地基线 `b4a2d7a`，核心模块：`dbsp/core/ivm.py`、`dbsp/engine/aggregate_nodes.py`、`dbsp/planner/cost_model.py`、`dbsp/verify/checkpoint.py`）。
+- **`xlab/labs/ivm/rust`**：零外部 crate 依赖的 Rust DBSP 微核与基准套件（基线 `3c52e7b`，核心模块：`labs/ivm/rust/src/time_series.rs`、`spine.rs`、`examples/bench_ivm.rs`，数据记录见 `labs/ivm/rust/RESULTS.md`）。
 
 ### 学术论文与理论文献
 - Mihai Budiu et al., *DBSP: Automatic Incremental View Maintenance for Rich Query Languages*, [PVLDB 2023 (Best Paper)](https://arxiv.org/abs/2203.16684) · 开源工业实现：[Feldera](https://github.com/feldera/feldera)（参考基线 `dbb8fba`）。

@@ -1,7 +1,7 @@
 ---
 title: "【调研】从 Ray 到 Daft：AI 原生多模态数据引擎的架构演进，以及与 Spark、StarRocks 的深层分水岭"
 date: 2026-11-20T00:00:00+08:00
-lastmod: 2026-11-20T00:00:00+08:00
+lastmod: 2026-12-20T14:25:00+08:00
 slug: "ray-to-daft-multimodal-engine-evolution"
 categories:
   - 分布式系统
@@ -269,7 +269,32 @@ Spark 不仅存在高度同构的控制面瓶颈，甚至因为缺乏 Ownership 
 
 ---
 
-## 六、源码基线与核验索引
+## 六、单机实测印证：Daft 跨语言批大小 81× 鸿沟与 Ray Plasma 溢写回读
+
+前文从源码拆解了两道直接决定吞吐与稳定性的结构墙——**Rust/Python 跨语言边界税**与 **Ray Plasma 对象存储水位与溢写落盘**。在 [`xlab/labs/daft`](https://github.com/LiShuMing/xlab/tree/main/labs/daft) 与 [`xlab/labs/raylab`](https://github.com/LiShuMing/xlab/tree/main/labs/raylab)（commit `3c52e7b`）上，我们在 Intel Xeon Platinum 8163 服务器上对这两道边界做了真实量化：
+
+![Daft 10 万行跨语言 UDF 与状态生命周期实测，以及 Ray Exp-12 Plasma 80 MiB 溢出落盘与透明回读](/images/diagrams/sys-daft-udf-and-ray-spill-bench.svg)
+
+先看 **Daft 0.7.26（10 万行 4 分区 Parquet，`RAYON_NUM_THREADS=4` 绑核，24/24 timing 变体全绿）** 的实测结果：
+
+| 实验维度 | 变体 | 中位耗时 (ms) | 吞吐 (rows/s) | 峰值 PSS (MiB) | 相对 Rust `builtin` |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| 表达式 vs UDF | **`builtin`（Rust 原生）** | **`13.65`** | **`7,327,248`** | `108.6` | **`1.00×`** |
+| 表达式 vs UDF | `row`（逐行 Python `@daft.func`） | `533.77` | `187,348` | `116.7` | 慢 **`39.1×`** |
+| 批大小敏感度 | `batch-64` | `1,202.61` | `83,152` | `124.1` | 慢 **`88.1×`**（比 `batch-16384` 慢 `81.1×`） |
+| 批大小敏感度 | `batch-1024` | `100.12` | `998,793` | `119.3` | 慢 `7.3×` |
+| 批大小敏感度 | **`batch-16384`** | **`14.84`** | **`6,739,744`** | **`108.9`** | **仅 `1.09×`（逼近原生 Rust）** |
+| 状态与进程隔离 | `stateless-thread`（每批重复初始化） | `1,406.07` | `71,120` | `119.2` | 慢 `103.0×` |
+| 状态与进程隔离 | **`stateful-thread`（复用状态）** | **`139.75`** | **`715,582`** | `119.8` | 较无状态快 **`10.06×`** |
+| 状态与进程隔离 | `stateful-process`（子进程隔离） | `969.68` | `103,127` | **`317.8`** | 跨进程 IPC 慢 `6.9×`，峰值内存 **`2.65×`** |
+
+这组数字把 Daft 生产调优最关键的三条红线讲透了：能下推到 Rust 原生表达式绝不写 Python UDF；必须写 Python UDF（如调用 PyTorch/分词器）时，小批次 `batch-64` 甚至比逐行 UDF 还慢（高频跨 FFI 调度开销反超逐行解释），把批大小放大到 `16,384` 后，Python Arrow 零拷贝批处理直接追到了原生 Rust 的 **`1.09×`**；而带模型或连接池初始化的 UDF，用线程内有状态复用能立刻赚回 **`10.06×`** 提速，贸然切子进程会把峰值 PSS 推高 `2.65×`。
+
+再看 **Ray `3.0.0.dev0`（`labs/raylab/experiments/12_object_spilling.py`，单机配额 `object_store_memory=80 MiB`）** 的对象落盘闭环：向 80 MiB Plasma 连续写入 16 个 8 MiB `float64` 对象（逻辑总量 `128 MiB`）时，Ray 在达到 **80% 高水位（`64.0 MiB`）** 后自动触发后台落盘，将溢出对象融合写进本地磁盘的 **4 个 spill 文件（实测 `88.004 MiB`）**；随后全量调用 `ray.get()` 透明回读，16/16 字节校验全部通过，耗时 `730.39 ms`（有效回读校验吞吐 **`175.25 MiB/s`**）；释放全部 `ObjectRef` 并触发 GC 后，Plasma 占用干净回落到 `8.0 MiB`。这直接印证了前文源码剖析的结论：Ray 的 Plasma 溢写确实能兜住 OOM，但一旦工作集超过 80% 水位，读写吞吐就会从内存带宽瞬间跌落到百 MB/s 级的本地磁盘 I/O。
+
+---
+
+## 七、源码基线与核验索引
 
 本文所有架构论断、调度策略、阈值常量与算子边界均对照以下本地开源仓库核验：
 
@@ -279,3 +304,4 @@ Spark 不仅存在高度同构的控制面瓶颈，甚至因为缺乏 Ownership 
 | **Ray** (`ray-project/ray`) | `3fb778d3` | `python/ray/data/llm.py`、`python/ray/llm/_internal/batch/processor/vllm_engine_proc.py`、`python/ray/data/_internal/execution/{streaming_executor.py, resource_manager.py, operators/join.py, operators/hash_shuffle_v2.py, operators/task_pool_map_operator.py}`、`python/ray/data/_internal/logical/optimizers.py` |
 | **Apache Spark** (`apache/spark`) | `5d491f62` | `sql/core/src/main/scala/org/apache/spark/sql/execution/adaptive/{AdaptiveSparkPlanExec.scala, CoalesceShufflePartitions.scala, OptimizeSkewedJoin.scala, DynamicJoinSelection.scala}`、`sql/core/src/main/scala/org/apache/spark/sql/execution/python/ArrowEvalPythonExec.scala`、`core/src/main/scala/org/apache/spark/api/python/{PythonRunner.scala, PythonWorkerFactory.scala}`、`core/src/main/scala/org/apache/spark/scheduler/{Stage.scala, DAGScheduler.scala}` |
 | **StarRocks** (`StarRocks/starrocks`) | `f977b53c` | 结合本站已核验系列：[架构与源码]({{< relref "2026-08-09-starrocks-architecture-and-internals.md" >}})、[CBO 优化器]({{< relref "2026-09-01-dive-starrocks-optimizer.md" >}})、[OLAP Hash Table 调优]({{< relref "2026-11-19-olap-hash-table-design-and-tuning.md" >}}) |
+| **xlab 实测实验台** | `3c52e7b` | `labs/daft/RESULTS.md`（复现：`cd labs/daft && ./env.sh python lab.py run --case all --mode timing --repeats 2 --threads 4`）、`labs/raylab/experiments/12_object_spilling.py` 与 `labs/raylab/RESULTS.md` |
