@@ -1,0 +1,39 @@
+# Editing defaults shared across Norma-standard repositories.
+# Nearest committed language formatter configuration takes precedence.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{py,rs,c,cc,cpp,h,hpp,java,kt,scala}]
+indent_style = space
+indent_size = 4
+
+[*.{ts,tsx,js,cjs,mjs,html,css,json,yml,yaml,toml,sh,bash}]
+indent_style = space
+indent_size = 2
+
+[*.md]
+# Preserve intentional Markdown two-space hard breaks.
+trim_trailing_whitespace = false
+
+[*.{go,mod}]
+indent_style = tab
+
+[{Makefile,**/Makefile,*.mk}]
+indent_style = tab
+
+[*.{bat,cmd}]
+end_of_line = crlf
+
+# Preserve imported, generated, theme, static asset, diagram, and notebook formats. No automatic rewrite policy.
+[{**/thirdparty/**,**/vendor/**,**/node_modules/**,**/.venv/**,**/__pycache__/**,**/dist/**,**/target/**,**/build/**,public/**,resources/**,themes/**,static/diagrams/**,static/images/**,static/assets/**,static/code/**,static/media/**,**/*.ipynb,**/*.svg,**/*.patch,**/*.lock,**/package-lock.json,**/pnpm-lock.yaml}]
+charset = unset
+end_of_line = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset
+indent_style = unset
+indent_size = unset

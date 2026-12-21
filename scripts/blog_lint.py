@@ -16,9 +16,9 @@ import os
 import re
 import sys
 import urllib.parse
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -87,14 +87,14 @@ OPENING_META = [
     "覆盖窗口",
 ]
 
-RAW_LABEL_RE = re.compile(r"^(?:[-*]\s*)?(?:\*\*)?(?:主张|机制|适用|不适用)(?:\*\*)?[：:]", re.M)
+RAW_LABEL_RE = re.compile(r"^(?:[-*]\s*)?(?:\*\*)?(?:主张|机制|适用|不适用)(?:\*\*)?[：:]", re.MULTILINE)
 SHA40_RE = re.compile(r"(?<![/\w=])([0-9a-f]{40})(?![\w])")
 IMG_RE = re.compile(r"!\[[^\]]*\]\(([^)]+)\)")
 HTML_DIAG_RE = re.compile(r"\((/diagrams/[^)]+\.html)\)")
 TEX_INLINE_RE = re.compile(r"\\\(.+?\\\)")
-TEX_BLOCK_RE = re.compile(r"\\\[.+?\\\]|\$\$.+?\$\$", re.S)
+TEX_BLOCK_RE = re.compile(r"\\\[.+?\\\]|\$\$.+?\$\$", re.DOTALL)
 SINGLE_DOLLAR_RE = re.compile(r"(?<!\\)(?<!\$)\$(?!\$|\d|\s)([^\$\n]{1,120}?)(?<!\\)(?<!\$|\s)\$(?!\$)")
-BOX_ASCII_RE = re.compile(r"```(?:text|ascii|plain|)?\n(?:(?!```).)*?(?:[┌┐].*?){2,}```", re.S)
+BOX_ASCII_RE = re.compile(r"```(?:text|ascii|plain|)?\n(?:(?!```).)*?(?:[┌┐].*?){2,}```", re.DOTALL)
 
 # RULES.md §2 generic public-repo safety patterns (report category & line ONLY; never print matched text).
 # Optional host-local private patterns can be placed in gitignored `.blog-lint-private.json`.
@@ -105,7 +105,7 @@ SECURITY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ),
     (
         "corporate-intranet-domain",
-        re.compile(r"https?://[a-z0-9.-]+\.(?:corp|internal|intranet)(?:[:/]|$)", re.I),
+        re.compile(r"https?://[a-z0-9.-]+\.(?:corp|internal|intranet)(?:[:/]|$)", re.IGNORECASE),
     ),
     (
         "credential-secret-pattern",
@@ -128,7 +128,7 @@ def load_local_security_patterns() -> list[tuple[str, re.Pattern[str]]]:
 
         data = json.loads(local_cfg.read_text(encoding="utf-8"))
         for item in data.get("patterns", []):
-            patterns.append((str(item["name"]), re.compile(str(item["regex"]), re.I)))
+            patterns.append((str(item["name"]), re.compile(str(item["regex"]), re.IGNORECASE)))
     return patterns
 
 
@@ -142,7 +142,7 @@ class Finding:
 
 def parse_frontmatter(text: str) -> tuple[dict, str, int]:
     """Parse simple YAML frontmatter without PyYAML dependency."""
-    m = re.match(r"^---\s*\n(.*?)\n---\s*\n(.*)$", text, re.S)
+    m = re.match(r"^---\s*\n(.*?)\n---\s*\n(.*)$", text, re.DOTALL)
     if not m:
         return {}, text, 1
     fm_raw, body = m.group(1), m.group(2)
@@ -173,7 +173,7 @@ def strip_code_keep_lines(body: str) -> str:
     def repl_block(match: re.Match[str]) -> str:
         return "\n" * match.group(0).count("\n")
 
-    no_fences = re.sub(r"```.*?```", repl_block, body, flags=re.S)
+    no_fences = re.sub(r"```.*?```", repl_block, body, flags=re.DOTALL)
     no_inline = re.sub(r"`[^`\n]+`", " ", no_fences)
     return no_inline
 
@@ -184,9 +184,7 @@ def is_likely_math(expr: str) -> bool:
         return True
     if re.fullmatch(r"[A-Za-z](?:\([A-Za-z0-9, +-]+\))?", expr):
         return True
-    if re.search(r"[A-Za-z]\s*=\s*[0-9A-Za-z]|O\([^)]+\)|[<>]=?\s*[0-9]", expr):
-        return True
-    return False
+    return bool(re.search(r"[A-Za-z]\s*=\s*[0-9A-Za-z]|O\([^)]+\)|[<>]=?\s*[0-9]", expr))
 
 
 def lint_post(path: Path) -> list[Finding]:
@@ -229,7 +227,7 @@ def lint_post(path: Path) -> list[Finding]:
     # 2. Math checks (P0!)
     nocode = strip_code_keep_lines(body)
     # Strip block $$...$$ before scanning for single-$
-    nocode_no_block = re.sub(r"\$\$.*?\$\$", lambda m: "\n" * m.group(0).count("\n"), nocode, flags=re.S)
+    nocode_no_block = re.sub(r"\$\$.*?\$\$", lambda m: "\n" * m.group(0).count("\n"), nocode, flags=re.DOTALL)
     single_dollar_hits: list[tuple[int, str]] = []
     for idx, line in enumerate(nocode_no_block.splitlines(), start=body_start):
         for m in SINGLE_DOLLAR_RE.finditer(line):
@@ -256,7 +254,7 @@ def lint_post(path: Path) -> list[Finding]:
     # 3. Local asset & /atlas/ checks
     for m in IMG_RE.finditer(body):
         src = m.group(1).strip()
-        if src.startswith("http://") or src.startswith("https://"):
+        if src.startswith(("http://", "https://")):
             continue
         if src.startswith("/"):
             target = REPO_ROOT / "static" / src.lstrip("/")
@@ -365,10 +363,10 @@ def lint_built_site(site_dir: Path) -> list[Finding]:
         html = html_path.read_text(encoding="utf-8", errors="ignore")
         has_mathjax = "MathJax-script" in html
 
-        m = re.search(r'<section class="?post"?>(.*?)</section>', html, re.S)
+        m = re.search(r'<section class="?post"?>(.*?)</section>', html, re.DOTALL)
         body = m.group(1) if m else html
-        clean = re.sub(r"<pre[^>]*>.*?</pre>", "", body, flags=re.S)
-        clean = re.sub(r"<code[^>]*>.*?</code>", "", clean, flags=re.S)
+        clean = re.sub(r"<pre[^>]*>.*?</pre>", "", body, flags=re.DOTALL)
+        clean = re.sub(r"<code[^>]*>.*?</code>", "", clean, flags=re.DOTALL)
 
         if (r"\(" in clean or r"\[" in clean or "$$" in clean) and not has_mathjax:
             findings.append(
@@ -377,9 +375,9 @@ def lint_built_site(site_dir: Path) -> list[Finding]:
 
         # Strip valid MathJax expressions before checking for stray single-$ inline math
         # so escaped currency signs (\$ inside \(...\) or $$...$$) do not false-positive.
-        clean_no_valid_math = re.sub(r"\$\$.*?\$\$", "", clean, flags=re.S)
-        clean_no_valid_math = re.sub(r"\\\[.*?\\\]", "", clean_no_valid_math, flags=re.S)
-        clean_no_valid_math = re.sub(r"\\\(.*?\\\)", "", clean_no_valid_math, flags=re.S)
+        clean_no_valid_math = re.sub(r"\$\$.*?\$\$", "", clean, flags=re.DOTALL)
+        clean_no_valid_math = re.sub(r"\\\[.*?\\\]", "", clean_no_valid_math, flags=re.DOTALL)
+        clean_no_valid_math = re.sub(r"\\\(.*?\\\)", "", clean_no_valid_math, flags=re.DOTALL)
 
         bad_tex = re.findall(
             r"(?<!\\)(?<!\$)\$(?!\$|\d)([^$<\n]{1,100}(?:\\[a-zA-Z]+|[_^]|<em>)[^$<\n]{0,60})(?<!\\)\$",
@@ -398,7 +396,7 @@ def lint_built_site(site_dir: Path) -> list[Finding]:
             )
 
         for attr, raw_url in re.findall(r'(href|src)=["\']?(/[^"\'>\s#?]+)', body):
-            if raw_url.startswith("//") or raw_url.startswith("/lab/"):
+            if raw_url.startswith(("//", "/lab/")):
                 continue
             decoded = urllib.parse.unquote(raw_url)
             target = site_dir / decoded.lstrip("/")
