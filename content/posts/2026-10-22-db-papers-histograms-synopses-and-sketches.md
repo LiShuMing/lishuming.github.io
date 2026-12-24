@@ -1,5 +1,5 @@
 ---
-title: "数据摘要与概率计数精读：直方图、小波、FM/PCSA、Count-Min Sketch 与 Distinct Sampling"
+title: "论文｜数据摘要与概率计数：直方图、小波与 Sketch"
 date: 2026-10-22T12:30:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00
 slug: "db-papers-histograms-synopses-and-sketches"

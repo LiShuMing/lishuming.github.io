@@ -1,5 +1,5 @@
 ---
-title: "查询优化器演进精读：Volcano/Cascades 搜索框架、函数依赖、属性传递与真实 Join 代价"
+title: "论文｜查询优化器演进：Cascades、属性传递与代价模型"
 date: 2026-10-22T12:10:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00
 slug: "db-papers-cascades-properties-and-cost"

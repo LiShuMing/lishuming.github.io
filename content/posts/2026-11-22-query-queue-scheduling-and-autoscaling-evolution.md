@@ -1,5 +1,5 @@
 ---
-title: "查询队列、资源调度与 AutoScaling 深度推演：如何驯服突发大 Query 并跨越 CPU/GPU 异构边界"
+title: "架构｜查询队列与弹性伸缩：驯服大 Query 与异构调度"
 slug: "query-queue-scheduling-and-autoscaling-evolution"
 date: 2026-11-22T17:55:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

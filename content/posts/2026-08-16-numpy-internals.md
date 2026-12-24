@@ -1,5 +1,5 @@
 ---
-title: "从 NumPy 内存模型、手写两层 MLP 到 CuPy/CUDA 设备边界与异步计时"
+title: "实测｜NumPy 到 CuPy/CUDA：内存模型、手写 MLP 与计时"
 date: 2026-08-16T00:00:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00
 slug: "numpy-mlp-to-cupy-cuda"

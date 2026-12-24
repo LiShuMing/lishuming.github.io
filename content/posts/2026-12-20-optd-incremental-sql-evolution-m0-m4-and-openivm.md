@@ -1,5 +1,5 @@
 ---
-title: "从理论 O(|Δ|) 到端到端 5.6ms：optd 增量物化视图的 M0–M4 演进、OpenIVM 对标与 M5+ 路线图"
+title: "实测｜optd 增量物化视图：M0–M4 演进与 5.6ms 对标"
 slug: "optd-incremental-sql-evolution-m0-m4-and-openivm"
 date: 2026-12-20T13:10:00+08:00
 lastmod: 2026-12-24T15:05:00+08:00

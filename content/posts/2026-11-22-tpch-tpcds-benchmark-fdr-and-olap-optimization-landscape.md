@@ -1,5 +1,5 @@
 ---
-title: "从 2026 TPC-H / TPC-DS 公开榜单拆解 OLAP 性能优化全景：FDR 密码、开源横评与论文脉络"
+title: "架构｜TPC-H/DS 公开榜单：OLAP 性能优化全景"
 slug: "tpch-tpcds-benchmark-fdr-and-olap-optimization-landscape"
 date: 2026-11-22T18:40:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

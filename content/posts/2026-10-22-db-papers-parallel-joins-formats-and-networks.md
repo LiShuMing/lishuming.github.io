@@ -1,5 +1,5 @@
 ---
-title: "多核并行、主存连接与数据表示精读：Morsel 调度、硬件哈希连接、LIP、开放列存与高速网络"
+title: "论文｜多核并行与连接：Morsel 调度、列存与高速网络"
 slug: "db-papers-parallel-joins-formats-and-networks"
 date: 2026-10-22T13:00:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

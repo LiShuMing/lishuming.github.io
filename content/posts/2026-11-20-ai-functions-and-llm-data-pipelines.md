@@ -1,5 +1,5 @@
 ---
-title: "AI Functions、LLM 数据管线与云数仓引擎内核横评：从语义算子到 Photon / Snowflake / StarRocks 取舍"
+title: "架构｜AI Functions 横评：云数仓语义算子内核取舍"
 slug: "ai-functions-and-llm-data-pipelines"
 date: 2026-11-20T20:55:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

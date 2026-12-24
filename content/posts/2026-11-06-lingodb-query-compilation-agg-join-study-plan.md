@@ -1,5 +1,5 @@
 ---
-title: "LingoDB 学习报告：聚合、Join 如何变成查询专用程序"
+title: "源码｜LingoDB 查询编译：聚合与 Join 如何变成机器码"
 slug: "lingodb-query-compilation-agg-join-study-plan"
 date: 2026-11-06T00:00:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

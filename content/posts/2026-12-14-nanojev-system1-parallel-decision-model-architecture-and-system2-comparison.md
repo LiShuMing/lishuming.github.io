@@ -1,5 +1,5 @@
 ---
-title: "NanoJev 并行 System-1 决策模型剖析：零解码架构、Apple Silicon 实机验证与 System-2 范式对照"
+title: "实测｜NanoJev System-1 模型：零解码实测与范式对照"
 slug: "nanojev-system1-parallel-decision-model-architecture-and-system2-comparison"
 date: 2026-12-14T14:10:00+08:00
 lastmod: 2026-12-24T15:05:00+08:00

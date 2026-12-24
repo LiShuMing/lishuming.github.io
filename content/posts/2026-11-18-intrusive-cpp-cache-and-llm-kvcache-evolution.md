@@ -1,5 +1,5 @@
 ---
-title: "从单机侵入式 LRU 到大模型分布式 KV 记忆池：C++ 缓存内核与 AI 时代的架构演进"
+title: "架构｜缓存内核演进：从侵入式 LRU 到分布式 KV 池"
 slug: "intrusive-cpp-cache-and-llm-kvcache-evolution"
 date: 2026-11-18T23:15:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

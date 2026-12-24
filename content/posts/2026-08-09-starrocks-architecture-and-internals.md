@@ -1,5 +1,5 @@
 ---
-title: "StarRocks 实现原理与源码深度分析：从 CBO、Pipeline 到湖仓一体"
+title: "源码｜StarRocks 内核全景：CBO、Pipeline 与湖仓一体"
 slug: "starrocks-architecture-and-internals"
 aliases:
   - "/2026/08/09/源码starrocks-实现原理与源码深度分析从-cbopipeline-到湖仓一体/"

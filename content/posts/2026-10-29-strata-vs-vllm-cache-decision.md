@@ -1,5 +1,5 @@
 ---
-title: "决定点在哪：Strata 的周期性换出 vs vLLM 分配内的顺带淘汰"
+title: "源码｜Strata vs vLLM：KV 缓存换出与淘汰的决定点"
 date: 2026-10-29T00:00:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00
 slug: "strata-vs-vllm-cache-decision-points"

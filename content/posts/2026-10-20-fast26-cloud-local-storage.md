@@ -1,5 +1,5 @@
 ---
-title: "云本地存储的三次换栈：从内核到 ASIC/SoC 协同，以及为什么要回到云盘"
+title: "论文｜FAST '26 云本地存储：三次换栈与回归云盘"
 date: 2026-10-20T19:00:00+08:00
 slug: "fast26-cloud-local-storage"
 categories:

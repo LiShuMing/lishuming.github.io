@@ -1,5 +1,5 @@
 ---
-title: "从 HSAP 到 AI-Native Lakehouse：Hologres 与 MaxCompute 架构演化与设计抉择"
+title: "架构｜Hologres 与 MaxCompute：HSAP 到湖仓演进"
 slug: "hologres-and-maxcompute-architecture-evolution"
 date: 2026-11-17T23:10:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

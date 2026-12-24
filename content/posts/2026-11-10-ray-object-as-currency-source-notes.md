@@ -1,5 +1,5 @@
 ---
-title: "Ray：把对象当货币，从任务提交、对象生命周期到扩容预算"
+title: "源码｜Ray 对象即货币：任务提交、生命周期与扩容"
 slug: "ray-object-as-currency-source-notes"
 date: 2026-11-10T00:00:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

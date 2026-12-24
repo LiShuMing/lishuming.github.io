@@ -1,5 +1,5 @@
 ---
-title: "OLAP 引擎里的 Hash Table：规模拐点、冲突演化、Rehash 消除与算子分化"
+title: "源码｜OLAP Hash Table：规模拐点、冲突与算子分化"
 date: 2026-11-19T00:00:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00
 slug: "olap-hash-table-design-and-tuning"

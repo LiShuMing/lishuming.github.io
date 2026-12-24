@@ -1,5 +1,5 @@
 ---
-title: "执行引擎深水区三题：COW Column 内存所有权、多列 Runtime Filter 与分布式精确 Count Distinct"
+title: "架构｜执行引擎深水区：COW 列存、多列过滤与精确去重"
 date: 2026-11-22T18:10:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00
 slug: "cow-column-multicolumn-rf-and-exact-count-distinct"

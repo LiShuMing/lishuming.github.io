@@ -1,5 +1,5 @@
 ---
-title: "Warp：终端与 Agent 架构剖析，以及原生直连百炼改造"
+title: "工程｜Warp 终端与 Agent：源码剖析与原生直连百炼"
 slug: "warp-architecture-source-notes"
 date: 2026-10-24T00:00:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

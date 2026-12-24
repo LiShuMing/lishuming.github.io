@@ -1,5 +1,5 @@
 ---
-title: "从零手写迷你 Kubernetes 控制面：MVCC Watch、零分配 Workqueue、期望门控与 LLM 集群路由实测"
+title: "实测｜手写迷你 K8s 控制面：Watch、队列与 LLM 路由"
 slug: "mini-k8s-control-plane-and-llm-routing"
 date: 2026-12-20T11:30:00+08:00
 lastmod: 2026-12-24T15:05:00+08:00

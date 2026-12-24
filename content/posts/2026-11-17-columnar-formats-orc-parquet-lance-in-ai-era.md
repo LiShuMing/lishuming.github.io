@@ -1,5 +1,5 @@
 ---
-title: "AI 时代的大数据列存基座：ORC、Parquet 与 Lance 的架构分野及演进趋势"
+title: "架构｜AI 时代列存基座：ORC、Parquet 与 Lance 分野"
 slug: "columnar-formats-orc-parquet-lance-in-ai-era"
 date: 2026-11-17T23:20:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

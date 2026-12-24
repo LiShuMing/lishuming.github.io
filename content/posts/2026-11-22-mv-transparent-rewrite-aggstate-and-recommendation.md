@@ -1,5 +1,5 @@
 ---
-title: "物化视图深水区：SPJG 透明改写、AggState 组合代数、湖仓分区治理与自动推荐闭环"
+title: "架构｜物化视图深水区：透明改写、AggState 与推荐"
 date: 2026-11-22T18:45:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00
 slug: "mv-transparent-rewrite-aggstate-and-recommendation"

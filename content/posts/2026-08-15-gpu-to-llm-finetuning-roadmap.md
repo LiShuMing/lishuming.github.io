@@ -1,5 +1,5 @@
 ---
-title: "LLM学习：一条面向 RTX 5070 Ti 的实践学习路线"
+title: "工程｜RTX 5070 Ti 大模型实践：从 GPU 到微调路线"
 slug: "gpu-to-llm-finetuning-roadmap"
 aliases:
   - "/2026/08/15/llm-llm学习一条面向-rtx-5070-ti-的实践学习路线/"

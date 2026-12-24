@@ -100,6 +100,7 @@ HYPE_WORDS = [
 ]
 
 RAW_LABEL_RE = re.compile(r"^(?:[-*]\s*)?(?:\*\*)?(?:主张|机制|适用|不适用)(?:\*\*)?[：:]", re.MULTILINE)
+CANONICAL_TITLE_PREFIX_RE = re.compile(r"^(?:实测|源码|论文|架构|工程)｜")
 THREE_WALLS_OPENER_RE = re.compile(r"^\s*[1-3]\.\s+\*\*[^*\n]{2,40}\*\*[：:]", re.MULTILINE)
 BOLD_SPAN_RE = re.compile(r"\*\*[^*\n]{2,80}\*\*")
 MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
@@ -276,17 +277,39 @@ def lint_post(path: Path) -> list[Finding]:
     is_essay = any(c in {"行旅", "随笔", "行旅与随笔", "归档与回顾", "自我总结-summary"} for c in cats)
 
     # 1. Frontmatter checks
-    if not fm.get("title"):
+    raw_title = str(fm.get("title", "")).strip()
+    if not raw_title:
         findings.append(Finding("ERROR", "FRONTMATTER_TITLE", rel, "Missing frontmatter `title`."))
-    elif re.match(r"^[【\[]", str(fm.get("title", ""))):
-        findings.append(
-            Finding(
-                "WARN",
-                "TITLE_BRACKET_PREFIX",
-                rel,
-                f"Title uses ad-hoc bracket prefix (`{str(fm['title'])[:24]}…`); follow unified title style (RULES.md §4).",
+    else:
+        if re.match(r"^[【\[]", raw_title):
+            findings.append(
+                Finding(
+                    "WARN",
+                    "TITLE_BRACKET_PREFIX",
+                    rel,
+                    f"Title uses ad-hoc bracket prefix (`{raw_title[:24]}…`); use unified `体裁｜核心主题：切入点` style (RULES.md §4).",
+                )
             )
-        )
+        elif is_2026_plus and not is_essay:
+            if not CANONICAL_TITLE_PREFIX_RE.match(raw_title):
+                findings.append(
+                    Finding(
+                        "WARN",
+                        "TITLE_PREFIX_FORMAT",
+                        rel,
+                        f"2026+ tech title should start with 实测｜/源码｜/论文｜/架构｜/工程｜ (`{raw_title[:24]}…`; RULES.md §4).",
+                    )
+                )
+            title_vw = sum(0.55 if ord(ch) < 128 else 1.0 for ch in raw_title)
+            if len(raw_title) > 36 or title_vw > 27.5:
+                findings.append(
+                    Finding(
+                        "WARN",
+                        "TITLE_TOO_LONG",
+                        rel,
+                        f"Title exceeds directory scannability budget (len={len(raw_title)}, width={title_vw:.1f}; target <= 36 chars, RULES.md §4).",
+                    )
+                )
     if is_modern and not fm.get("description"):
         findings.append(Finding("WARN", "FRONTMATTER_DESC", rel, "Missing frontmatter `description`."))
     if is_2026_plus and not fm.get("slug"):

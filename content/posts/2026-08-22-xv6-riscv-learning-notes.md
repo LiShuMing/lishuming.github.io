@@ -1,5 +1,5 @@
 ---
-title: "RISC-V xv6：启动、调度、中断与分页源码学习笔记"
+title: "源码｜RISC-V xv6 内核：启动、调度、中断与分页"
 slug: "xv6-riscv-learning-notes"
 aliases:
   - "/2026/08/22/源码risc-v-xv6-启动调度中断与分页源码学习笔记/"

@@ -1,5 +1,5 @@
 ---
-title: "Go Runtime：从内存分配、goroutine 调度到 GC"
+title: "源码｜Go Runtime：内存分配、Goroutine 调度与 GC"
 slug: "go-runtime-gc-goroutine-source-notes"
 date: 2026-10-22T00:00:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

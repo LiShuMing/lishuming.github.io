@@ -1,5 +1,5 @@
 ---
-title: "两代 VLA 架构拆解与真机消融：从 OpenVLA 256-bin 离散自回归到 LeRobot Diffusion Action Chunking"
+title: "实测｜两代 VLA 架构：OpenVLA 到 LeRobot 消融"
 slug: "vla-architecture-openvla-to-lerobot-diffusion-action-chunking"
 date: 2026-12-20T19:00:00+08:00
 lastmod: 2026-12-24T14:35:00+08:00

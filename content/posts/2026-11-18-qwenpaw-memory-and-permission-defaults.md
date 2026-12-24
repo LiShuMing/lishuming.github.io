@@ -1,5 +1,5 @@
 ---
-title: "QwenPaw 拆解：记忆的三条路径与权限的默认值"
+title: "源码｜QwenPaw 拆解：记忆的三条路径与权限默认值"
 date: 2026-11-18T00:00:00+08:00
 slug: "qwenpaw-memory-and-permission-defaults"
 categories:

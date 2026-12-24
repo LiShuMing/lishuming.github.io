@@ -1,5 +1,5 @@
 ---
-title: "24GB 单机可验证推理实验台：从 Qwen3 SFT/GRPO 实测到工业级 RLVR 演进"
+title: "实测｜24GB 推理实验台：Qwen3 SFT/GRPO 到 RLVR"
 slug: "verifiable-reasoning-lab-sft-grpo-and-rlvr-evolution"
 date: 2026-11-13T10:00:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

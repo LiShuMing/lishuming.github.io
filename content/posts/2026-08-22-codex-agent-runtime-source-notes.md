@@ -1,5 +1,5 @@
 ---
-title: "OpenAI Codex：源码理解、实验与 develop 笔记"
+title: "源码｜OpenAI Codex 运行时：源码剖析与实验笔记"
 slug: "codex-agent-runtime-source-notes"
 aliases:
   - "/2026/08/22/源码openai-codex源码理解实验与-develop-笔记/"

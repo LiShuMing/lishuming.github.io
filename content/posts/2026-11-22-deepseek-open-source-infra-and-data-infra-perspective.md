@@ -1,5 +1,5 @@
 ---
-title: "解剖 DeepSeek 开源技术栈：从训练推理软硬协同到 Data Infra 视角的利弊反思"
+title: "架构｜DeepSeek 开源全栈：软硬协同与 Data Infra"
 slug: "deepseek-open-source-infra-and-data-infra-perspective"
 date: 2026-11-22T12:15:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

@@ -1,5 +1,5 @@
 ---
-title: "Bubblewrap：五千行 C 代码如何构建 Linux 用户态沙箱"
+title: "源码｜Bubblewrap 沙箱：五千行 C 构建 Linux 隔离"
 date: 2026-08-24T00:00:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00
 slug: "dive-bubblewrap"

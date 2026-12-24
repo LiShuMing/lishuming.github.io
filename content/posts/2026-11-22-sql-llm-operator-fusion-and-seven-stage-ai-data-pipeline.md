@@ -1,5 +1,5 @@
 ---
-title: "当 SQL 引擎遇上大模型：从黑盒 UDF 到语义融合内核的架构推演"
+title: "架构｜SQL 遇上大模型：从黑盒 UDF 到语义融合内核"
 slug: "sql-llm-fused-engine-architecture"
 aliases:
   - "/2026/11/22/sql-llm-operator-fusion-and-seven-stage-ai-data-pipeline/"

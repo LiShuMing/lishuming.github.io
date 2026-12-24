@@ -1,5 +1,5 @@
 ---
-title: "Strata 本地部署实践：Windows 源码构建、分层推理与 64K 上下文验证"
+title: "工程｜Strata 本地部署：Windows 构建与 64K 分层推理"
 date: 2026-10-22T00:00:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00
 slug: "strata-windows-tiered-inference"

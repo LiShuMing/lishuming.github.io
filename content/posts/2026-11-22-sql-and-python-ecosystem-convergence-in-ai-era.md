@@ -1,5 +1,5 @@
 ---
-title: "SQL 与 Python 生态的十年博弈：从 Pandas + Spark 到 AI/LLM 时代的云数仓融合演进"
+title: "架构｜SQL 与 Python 十年博弈：AI 时代云数仓融合"
 slug: "sql-and-python-ecosystem-convergence-in-ai-era"
 date: 2026-11-22T09:20:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

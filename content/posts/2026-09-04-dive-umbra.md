@@ -1,5 +1,5 @@
 ---
-title: "Umbra 研究路线全景：从 SSD 数据库到编译器、优化器与云端 HTAP"
+title: "论文｜Umbra 研究路线全景：SSD 数据库到云端 HTAP"
 date: 2026-09-04T00:00:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00
 slug: "dive-umbra"

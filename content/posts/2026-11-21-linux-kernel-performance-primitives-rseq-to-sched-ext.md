@@ -1,5 +1,5 @@
 ---
-title: "现代 Linux 高性能内核原语：从 rseq、membarrier 到 io_uring 与 sched_ext"
+title: "架构｜Linux 原语：rseq、io_uring、sched_ext"
 slug: "linux-kernel-performance-primitives-rseq-to-sched-ext"
 date: 2026-11-21T23:37:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

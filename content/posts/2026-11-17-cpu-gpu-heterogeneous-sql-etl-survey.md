@@ -1,5 +1,5 @@
 ---
-title: "CPU/GPU 异构计算中的 SQL/ETL 加速陷阱、算子设计与调度抉择"
+title: "架构｜CPU/GPU 异构 SQL：加速陷阱、算子与调度抉择"
 slug: "cpu-gpu-heterogeneous-sql-etl-survey"
 date: 2026-11-17T22:30:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

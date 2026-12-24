@@ -1,5 +1,5 @@
 ---
-title: "事务隔离、千核并发与分布式存储精读：Adya 隔离模型、Abyss、Percolator、Megastore、HLC、PACELC 与 Anna"
+title: "论文｜事务隔离与分布式存储：Adya、Percolator 与 HLC"
 date: 2026-10-22T13:20:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00
 slug: "db-papers-isolation-concurrency-and-distributed-transactions"

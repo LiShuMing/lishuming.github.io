@@ -1,5 +1,5 @@
 ---
-title: "深入 Coding Agent Runtime 架构原理：前缀缓存边界、有损记忆压缩与并发安全工具管线"
+title: "架构｜Coding Agent（上）：缓存、记忆压缩与安全管线"
 slug: "coding-agent-runtime-architecture-principles"
 date: 2026-12-20T09:30:00+08:00
 lastmod: 2026-12-24T14:35:00+08:00

@@ -1,5 +1,5 @@
 ---
-title: "从 Mini-vLLM 到真实 Qwen3 GRPO 闭环：推理引擎、RLVR 融合与底层机制的三道物理边界"
+title: "实测｜Mini-vLLM 与 Qwen3：推理引擎到 RLVR 闭环"
 slug: "llm-system-serving-rlvr-and-kernel-boundaries"
 date: 2026-12-14T14:10:00+08:00
 lastmod: 2026-12-24T15:05:00+08:00

@@ -1,5 +1,5 @@
 ---
-title: "解剖 LOTUS 语义算子引擎：从 LazyFrame、级联校准到 Agentic Map-Reduce，以及 LLM 时代 Data Infra 的范式跃迁"
+title: "源码｜LOTUS 语义算子引擎：级联校准与 AI 数据栈"
 slug: "lotus-source-architecture-experiments-and-data-infra-evolution"
 date: 2026-12-12T14:00:00+08:00
 lastmod: 2026-12-24T15:05:00+08:00

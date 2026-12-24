@@ -1,5 +1,5 @@
 ---
-title: "从关系模型到数据库内核架构：Codd、INGRES、SEQUEL、Postgres 与现代 DBMS 全局解剖"
+title: "论文｜关系模型与 DBMS 架构：从 Codd 到现代内核"
 date: 2026-10-22T12:00:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00
 slug: "db-papers-relational-model-and-architecture"

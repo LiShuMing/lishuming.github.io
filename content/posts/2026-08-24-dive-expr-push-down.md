@@ -1,5 +1,5 @@
 ---
-title: "深入表达式下推：StarRocks、Doris 与 Databend 如何减少 Scan I/O"
+title: "源码｜表达式下推机制：三大 OLAP 引擎如何削减扫描"
 date: 2026-08-24T00:00:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00
 slug: "dive-expression-pushdown"

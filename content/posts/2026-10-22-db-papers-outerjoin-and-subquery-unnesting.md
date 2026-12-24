@@ -1,5 +1,5 @@
 ---
-title: "外连接重排与子查询去相关演进：从 COUNT 空集陷阱、EELs 到 HyPer 任意嵌套解耦"
+title: "论文｜外连接与子查询去相关：从空集陷阱到 HyPer"
 date: 2026-10-22T12:20:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00
 slug: "db-papers-outerjoin-and-subquery-unnesting"

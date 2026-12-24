@@ -1,5 +1,5 @@
 ---
-title: "从两个增量实验到云数仓内核：DBSP、TVR 与 Dynamic Table 的实现原理与演进图谱"
+title: "实测｜增量计算内核：从实验到 DBSP、TVR 与动态表"
 date: 2026-11-22T16:30:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00
 slug: "incremental-computation-principles-and-engines"

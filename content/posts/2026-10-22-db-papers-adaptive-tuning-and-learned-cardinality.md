@@ -1,5 +1,5 @@
 ---
-title: "从执行反馈到深度基数估计：DB2 LEO/ASC、Oracle 自动调优、AQP 与 Naru/NeuroCard 演进"
+title: "论文｜执行反馈与学习型基数估计：LEO、AQP 到 Naru"
 slug: "db-papers-adaptive-tuning-and-learned-cardinality"
 date: 2026-10-22T12:40:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

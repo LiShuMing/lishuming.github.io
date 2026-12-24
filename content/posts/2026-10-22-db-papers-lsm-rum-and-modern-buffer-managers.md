@@ -1,5 +1,5 @@
 ---
-title: "存储结构与缓冲管理演进精读：五分钟法则、RUM 猜想、LSM 家族与 LeanStore/Umbra"
+title: "论文｜存储与缓冲管理：五分钟法则、LSM 与 Umbra"
 slug: "db-papers-lsm-rum-and-modern-buffer-managers"
 date: 2026-10-22T13:10:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

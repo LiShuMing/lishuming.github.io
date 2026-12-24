@@ -1,5 +1,5 @@
 ---
-title: "Code Review 与 Agentic Engineering：从内核合入判断到 AI 研发的责任边界"
+title: "工程｜Code Review 与 Agentic 研发：合入与责任边界"
 date: 2026-10-24T21:30:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00
 slug: "code-review-and-agentic-engineering"

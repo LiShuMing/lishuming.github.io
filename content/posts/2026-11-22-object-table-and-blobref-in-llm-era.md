@@ -1,5 +1,5 @@
 ---
-title: "LLM 时代的非结构化数据基座：从 Object Table 到 BlobRef 的查询流转、成本权衡与生态融合"
+title: "架构｜大模型非结构化底座：Object Table 与 BlobRef"
 slug: "object-table-and-blobref-in-llm-era"
 date: 2026-11-22T16:15:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

@@ -1,5 +1,5 @@
 ---
-title: "从 raft-source 到单机部署：把多个 coding agent 组织成团队"
+title: "工程｜Raft 单机部署：把多个 Coding Agent 组成团队"
 date: 2026-10-24T19:30:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00
 slug: "raft-standalone-multi-agent-engineering"

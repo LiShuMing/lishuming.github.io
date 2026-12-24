@@ -1,5 +1,5 @@
 ---
-title: "把 Volcano 改造成真 Cascades：结构化 Memo 去重、可采纳下界剪枝与一次隐藏的 FilterPushDown 失效复盘"
+title: "实测｜Volcano 改造 Cascades：Memo 去重与剪枝复盘"
 slug: "volcano-to-cascades-memo-and-pruning-lab"
 date: 2026-12-20T12:00:00+08:00
 lastmod: 2026-12-24T15:05:00+08:00

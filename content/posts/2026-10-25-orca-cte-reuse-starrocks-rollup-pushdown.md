@@ -1,5 +1,5 @@
 ---
-title: "从 ORCA CTE Reuse 到 StarRocks ROLLUP 下推：TPC-DS 中共享子计划的代价"
+title: "源码｜ORCA 与 StarRocks：TPC-DS 共享子计划代价"
 date: 2026-10-25T00:00:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00
 slug: "orca-cte-reuse-starrocks-rollup-pushdown"

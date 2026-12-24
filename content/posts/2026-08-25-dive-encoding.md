@@ -1,5 +1,5 @@
 ---
-title: "Column Encoding：从信息表示到 Encoding-aware Execution"
+title: "架构｜Column Encoding：信息表示与编码感知执行"
 date: 2026-08-25T00:00:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00
 slug: "dive-encoding"

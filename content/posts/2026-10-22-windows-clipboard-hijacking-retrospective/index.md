@@ -1,5 +1,5 @@
 ---
-title: "一次 API Key 复制异常，如何追到 Windows 剪贴板劫持与持久化残留"
+title: "工程｜API Key 复制异常：Windows 剪贴板劫持排障复盘"
 slug: "windows-clipboard-hijacking-retrospective"
 date: 2026-10-22T21:22:00+08:00
 categories:

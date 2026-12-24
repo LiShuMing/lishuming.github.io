@@ -1,5 +1,5 @@
 ---
-title: "数据库优化研究平台与自主性能闭环：从情报证据到可验收实验"
+title: "架构｜数据库自主优化平台：从情报证据到可验收实验"
 date: 2026-09-30T00:00:00+02:00
 lastmod: 2026-12-24T15:40:00+08:00
 slug: "dive-database-optimization-research-platform"

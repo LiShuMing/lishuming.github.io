@@ -4,7 +4,7 @@
 
 ```yaml
 ---
-title: "清晰、具体的技术标题（不堆砌冗余前缀）"
+title: "实测｜核心主题：单一切入点（严格 5 选 1：实测/源码/论文/架构/工程｜，总长 ≤ 36 字）"
 slug: "english-kebab-case-url-slug"
 date: 2026-12-20T10:00:00+08:00
 lastmod: 2026-12-20T10:00:00+08:00
@@ -22,6 +22,7 @@ math: true
 ```
 
 ### Field Rules
+- **`title`** (required): For 2026+ technical posts, use `体裁｜核心主题：单一切入点` with exact 2-char prefix (`实测｜` / `源码｜` / `论文｜` / `架构｜` / `工程｜`) and total length `<= 36` chars (`RULES.md §4`); essays/travel keep natural titles.
 - **`slug`** (required for all new posts): Lowercase ASCII kebab-case (`a-z0-9-`), 3–9 words. Never leave `slug` unset on Chinese titles (prevents percent-encoded URLs).
 - **`description`** (required): Used strictly in `<meta name="description">`; never repeat prompt/style meta-commentary ("以第一性原理拆解……").
 - **`math`**: Set `true` if and only if the post contains TeX (`\(...\)`, `$$...$$`, `\[...\]`).

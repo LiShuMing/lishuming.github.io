@@ -1,5 +1,5 @@
 ---
-title: "从 Ray 到 Daft：AI 原生多模态数据引擎的架构演进，以及与 Spark、StarRocks 的深层分水岭"
+title: "架构｜从 Ray 到 Daft：AI 原生多模态引擎分水岭"
 date: 2026-11-20T00:00:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00
 slug: "ray-to-daft-multimodal-engine-evolution"

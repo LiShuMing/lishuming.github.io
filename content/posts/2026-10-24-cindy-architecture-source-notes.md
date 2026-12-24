@@ -1,5 +1,5 @@
 ---
-title: "Cindy：从输入事务、多引擎架构到本地定制改造"
+title: "工程｜Cindy 输入法：多引擎事务架构与本地定制改造"
 slug: "cindy-architecture-source-notes"
 date: 2026-10-24T00:00:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

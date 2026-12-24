@@ -1,5 +1,5 @@
 ---
-title: "PB 级大模型语料去重深潜：从 MinHash 星型建边、大星小星图计算到 SQL 混合语义去重"
+title: "架构｜PB 级大模型语料去重：MinHash 图计算与语义去重"
 slug: "large-scale-fuzzy-and-semantic-deduplication"
 date: 2026-11-21T23:35:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

@@ -1,5 +1,5 @@
 ---
-title: "Liminalis Radar：一个可降级的数据库信息雷达"
+title: "工程｜Liminalis Radar：可降级的数据库信息雷达"
 slug: "py-radar-source-notes"
 aliases:
   - "/2026/08/22/设计liminalis-radar一个可降级的数据库信息雷达/"

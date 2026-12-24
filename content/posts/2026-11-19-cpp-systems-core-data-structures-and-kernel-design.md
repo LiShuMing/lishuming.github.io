@@ -1,5 +1,5 @@
 ---
-title: "资深 C++ 与计算引擎内核底座：内存分配器、句柄布局与核心数据结构"
+title: "架构｜C++ 计算引擎底座：分配器、句柄布局与数据结构"
 slug: "cpp-systems-core-data-structures-and-kernel-design"
 date: 2026-11-19T09:42:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

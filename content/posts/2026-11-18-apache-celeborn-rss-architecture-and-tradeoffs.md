@@ -1,5 +1,5 @@
 ---
-title: "重构分布式 Shuffle：Apache Celeborn 架构剖析与 Spark ESS 演进边界"
+title: "架构｜Celeborn 剖析：分布式 Shuffle 与 ESS 边界"
 slug: "apache-celeborn-rss-architecture-and-tradeoffs"
 date: 2026-11-18T10:45:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

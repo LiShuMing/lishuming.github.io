@@ -1,5 +1,5 @@
 ---
-title: "查询执行范式演进精读：从 Volcano 迭代器、MonetDB/X100 向量化到松弛算子融合与自适应编译"
+title: "论文｜查询执行演进：Volcano、向量化与自适应编译"
 slug: "db-papers-query-execution-vectorization-and-jit"
 date: 2026-10-22T12:50:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

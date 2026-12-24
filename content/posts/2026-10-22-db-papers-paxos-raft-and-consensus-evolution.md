@@ -1,5 +1,5 @@
 ---
-title: "分布式共识协议演进精读：Paxos 泛化与 Quorum 弱化、Generalized Consensus、Raft 证明边界与 Ark 工程实践"
+title: "论文｜分布式共识演进：Paxos、Raft 边界与 Ark 实践"
 date: 2026-10-22T13:30:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00
 slug: "db-papers-paxos-raft-and-consensus-evolution"

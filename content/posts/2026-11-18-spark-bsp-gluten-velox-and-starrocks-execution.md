@@ -1,5 +1,5 @@
 ---
-title: "从 BSP 到 MPP 与列式卸载：Spark、Gluten/Velox 与 StarRocks 的内核权衡"
+title: "架构｜Spark、Velox 与 StarRocks：BSP 到 MPP"
 slug: "spark-bsp-gluten-velox-and-starrocks-execution"
 date: 2026-11-18T10:30:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

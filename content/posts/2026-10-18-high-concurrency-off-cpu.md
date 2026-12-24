@@ -1,5 +1,5 @@
 ---
-title: "高并发查询为什么打不满 CPU：从 StarRocks 历史案例到多核 Linux Off-CPU 受控实测"
+title: "实测｜高并发查询 Off-CPU：StarRocks 案例与多核实测"
 slug: "high-concurrency-query-off-cpu"
 date: 2026-10-18T10:00:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

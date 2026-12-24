@@ -1,5 +1,5 @@
 ---
-title: "从 Fuxi 到现代开源调度器：增量资源协议与透明容错的演进对照"
+title: "架构｜Fuxi 与开源调度器：增量资源协议与透明容错"
 slug: "fuxi-and-open-source-schedulers-evolution"
 date: 2026-11-17T23:15:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

@@ -1,5 +1,5 @@
 ---
-title: "多个线程同时计数与窃取任务，时间到底花在了哪里？48 核 Xeon 多核物理墙实测"
+title: "实测｜48 核多核物理墙：并发计数与任务窃取实测"
 slug: "multicore-counting-and-work-stealing-walls"
 date: 2026-12-20T11:00:00+08:00
 lastmod: 2026-12-24T15:05:00+08:00

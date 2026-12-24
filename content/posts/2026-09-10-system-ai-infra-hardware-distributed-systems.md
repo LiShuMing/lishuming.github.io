@@ -1,5 +1,5 @@
 ---
-title: "从芯片到数据中心：2026 AI Infra 与现代系统技术雷达"
+title: "架构｜2026 AI Infra 技术雷达：从芯片到数据中心"
 date: 2026-09-10T00:00:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00
 slug: "system-ai-infra-hardware-distributed-systems-2026"

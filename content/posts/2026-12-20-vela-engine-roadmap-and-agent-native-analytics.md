@@ -1,5 +1,5 @@
 ---
-title: "从单机原型到 Agent 原生分析引擎：Vela 架构演进、实测与下一阶段 Roadmap"
+title: "实测｜Vela 分析引擎：从单机原型到 Agent 原生"
 slug: "vela-engine-roadmap-and-agent-native-analytics"
 date: 2026-12-20T13:10:00+08:00
 lastmod: 2026-12-24T15:05:00+08:00

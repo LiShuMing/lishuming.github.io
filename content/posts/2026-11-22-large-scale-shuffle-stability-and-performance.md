@@ -1,5 +1,5 @@
 ---
-title: "大规模集群下的 Shuffle 稳定性与高性能架构：从 Linux PPS 墙、TCP Incast 到开源、云数仓与 GPU 拓扑演进"
+title: "架构｜大规模 Shuffle 演进：从 PPS 墙到云数仓与 GPU"
 slug: "large-scale-shuffle-stability-and-performance"
 date: 2026-11-22T16:25:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00

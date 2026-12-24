@@ -1,5 +1,5 @@
 ---
-title: "深入 Coding Agent Runtime 架构（下）：流式工具流水线、多 Agent 拓扑与 MCP 延迟发现"
+title: "架构｜Coding Agent（下）：流式工具与多 Agent 拓扑"
 slug: "coding-agent-streaming-multiagent-and-mcp-discovery"
 date: 2026-12-20T10:00:00+08:00
 lastmod: 2026-12-24T15:05:00+08:00

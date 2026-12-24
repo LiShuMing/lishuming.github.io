@@ -1,5 +1,6 @@
 ---
-title: "SIGMOD 2026 Industry Papers"
+title: "论文｜SIGMOD 2026 工业界论文：29 篇系统取舍全景"
+slug: "sigmod-2026-industry-papers"
 date: 2026-08-09T00:00:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00
 categories:

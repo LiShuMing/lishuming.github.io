@@ -1,5 +1,5 @@
 ---
-title: "从 CPU/GPU 到云端网络与存储：现代硬件演进如何重塑数据库编程范式"
+title: "架构｜现代硬件演进：CPU/GPU 与云存储如何重塑数据库"
 slug: "hardware-evolution-and-database-programming-paradigms"
 date: 2026-11-19T09:00:00+08:00
 lastmod: 2026-12-24T15:40:00+08:00
