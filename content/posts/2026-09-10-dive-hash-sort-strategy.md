@@ -1,5 +1,5 @@
 ---
-title: "【调研】Hash 还是 Sort：从优化器决策到运行时自适应"
+title: "Hash 还是 Sort：从优化器决策到运行时自适应"
 date: 2026-09-10T00:00:00+08:00
 lastmod: 2026-10-18T00:00:00+08:00
 slug: "dive-hash-sort-strategy"

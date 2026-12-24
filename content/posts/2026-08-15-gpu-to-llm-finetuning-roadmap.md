@@ -1,5 +1,8 @@
 ---
-title: "【LLM】 LLM学习：一条面向 RTX 5070 Ti 的实践学习路线"
+title: "LLM学习：一条面向 RTX 5070 Ti 的实践学习路线"
+slug: "gpu-to-llm-finetuning-roadmap"
+aliases:
+  - "/2026/08/15/llm-llm学习一条面向-rtx-5070-ti-的实践学习路线/"
 date: 2026-08-15T00:00:00+08:00
 lastmod: 2026-10-28T00:00:00+08:00
 categories:

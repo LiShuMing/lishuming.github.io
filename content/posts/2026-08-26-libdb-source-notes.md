@@ -1,5 +1,5 @@
 ---
-title: "【源码】libdb：从 B-Tree 页、WAL 与 MVCC 理解嵌入式 OLTP 引擎"
+title: "libdb：从 B-Tree 页、WAL 与 MVCC 理解嵌入式 OLTP 引擎"
 slug: "libdb-source-notes"
 date: 2026-08-26T00:00:00+08:00
 lastmod: 2026-12-03T00:00:00+08:00

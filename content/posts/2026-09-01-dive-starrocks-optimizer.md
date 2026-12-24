@@ -1,5 +1,5 @@
 ---
-title: "【源码】深入 StarRocks Optimizer：Enforcer、Property 级联与 Cost 选型"
+title: "深入 StarRocks Optimizer：Enforcer、Property 级联与 Cost 选型"
 date: 2026-09-01T00:00:00+08:00
 lastmod: 2026-10-28T00:00:00+08:00
 slug: "dive-starrocks-optimizer"

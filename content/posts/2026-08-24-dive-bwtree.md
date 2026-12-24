@@ -1,5 +1,5 @@
 ---
-title: "【源码】深入 Bw-Tree：Mapping Table、Delta Chain 与无锁结构变更"
+title: "深入 Bw-Tree：Mapping Table、Delta Chain 与无锁结构变更"
 date: 2026-08-24T00:00:00+08:00
 lastmod: 2026-12-03T00:00:00+08:00
 slug: "dive-bwtree"

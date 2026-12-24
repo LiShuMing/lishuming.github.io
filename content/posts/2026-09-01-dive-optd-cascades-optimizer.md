@@ -1,5 +1,5 @@
 ---
-title: "【源码】从零实现一个 Cascades Optimizer：optd 全链路源码剖析"
+title: "从零实现一个 Cascades Optimizer：optd 全链路源码剖析"
 date: 2026-09-01T00:00:00+08:00
 lastmod: 2026-10-18T00:00:00+08:00
 slug: "dive-optd-cascades-optimizer"

@@ -1,5 +1,5 @@
 ---
-title: "【源码】异步化框架：从 Seastar、stdexec 与 brpc 源码理解调度"
+title: "异步化框架：从 Seastar、stdexec 与 brpc 源码理解调度"
 slug: "seastar-stdexec-brpc-async-execution"
 date: 2026-08-16T10:00:00+08:00
 lastmod: 2026-10-07T00:00:00+08:00

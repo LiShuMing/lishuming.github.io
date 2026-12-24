@@ -1,5 +1,8 @@
 ---
-title: "【源码】OpenAI Codex：源码理解、实验与 develop 笔记"
+title: "OpenAI Codex：源码理解、实验与 develop 笔记"
+slug: "codex-agent-runtime-source-notes"
+aliases:
+  - "/2026/08/22/源码openai-codex源码理解实验与-develop-笔记/"
 date: 2026-08-22T00:00:00+08:00
 lastmod: 2026-11-27T00:00:00+08:00
 categories:

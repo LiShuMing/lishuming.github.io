@@ -20,10 +20,10 @@ Technical articles on this blog (*Vipassana* — "seeing things clearly") are wr
    - **L3 · Controlled Cross-System Comparison**: Side-by-side trade-off analysis across 2–4 systems under a shared constraint ("no silver bullet, only trade-offs under explicit workload/hardware boundaries").
    - **L4 · Unified-Model Research Synthesis**: Only publish literature surveys when organized around a unified physical, cost, or correctness model — never as a chronological conference reading log or news digest.
 
-3. **Concrete Before Abstract & Fluent Natural Chinese**
-   - Walk through one concrete example (a 5-row join, a `0.49×` negative speedup from WSL2 launch tax, a 60 Hz control frame missing its deadline) before stating the general invariant.
-   - Write like a senior engineer explaining a hard problem at a whiteboard: connect paragraphs through genuine causal flow, unpack stacked abstract nouns, and preserve balanced, context-dependent trade-off judgment.
-   - Never prepend stiff one-line thesis summaries under every `###`, never leave raw template labels (`主张：/ 机制：/ 适用：/ 不适用：`), and avoid stock clichés (`不可否认`、`值得注意的是`、`双刃剑`、`注入新动能`、`真正重要的不是……而是……`、`本质上是一种……`、`总而言之`).
+3. **Concrete Before Abstract, Grounding & Authentic Human Voice (`RULES.md §4`)**
+   - Follow [RULES.md §4](RULES.md) and `.agents/skills/blog-humanize/SKILL.md`: **ground every non-prerequisite concept in plain language or a concrete example before leaning on it** (walk through a 5-row join, a Tuesday/Thursday recall bug, or a single missed control frame before naming the class or formula).
+   - Write like a calm, thoughtful engineer talking at a whiteboard — not a compressed spec sheet or PPT executive summary. Avoid formulaic "3 walls / 3 pain points" numbered openers, keep em-dashes (`——`, `≤ 3` per 1,000 chars) and bolding sparing, drop dramatic hype words (`暴涨`、`断崖`、`瞬间`、`一针见血`、`彻底`、`天壤之别`、`震撼`), and connect every paragraph naturally to the previous one.
+   - Use natural first-person `我` for personal experiments and wrong initial guesses instead of detached `本文 / 我们`. Never prepend stiff one-line thesis summaries under every `###`, never leave raw template labels (`主张：/ 机制：/ 适用：/ 不适用：`), and avoid stock clichés (`不可否认`、`值得注意的是`、`双刃剑`、`注入新动能`、`真正重要的不是……而是……`、`本质上是一种……`、`总而言之`).
 
 4. **Technical Rigor Without Disclaimer Spam**
    - Do not append defensive caveats (`这不代表……`、`不能据此推出……`、`更不能推广到……`) after every claim; instead explain the **concrete mechanism of cost or failure**.
@@ -73,9 +73,10 @@ Adapt structure to the article's core question rather than forcing a single temp
 
 ## 4. Project Skills & Mandatory Pre-Publish Quality Gate
 
-This workspace provides three modular skills under `.agents/skills/` that orchestrate local machine tools (`qmd`, `zoekt`, `ast-grep`, `hyperfine`, `archify`, `report-viz`, `ce-doc-review`, `roborev`, `hugo`):
+This workspace provides four modular skills under `.agents/skills/` that orchestrate local machine tools (`qmd`, `zoekt`, `ast-grep`, `hyperfine`, `archify`, `report-viz`, `ce-doc-review`, `roborev`, `hugo`) and user-level writing skills (`writing-beats`, `writing-shape`, `writing-fragments`, `writing-guidelines`):
 
 - [blog-author](.agents/skills/blog-author/SKILL.md): End-to-end article research, first-principles drafting, visual production, and pre-publish validation.
+- [blog-humanize](.agents/skills/blog-humanize/SKILL.md): Five-pass humanization, concept grounding, causal stitching, and AI-tell purge enforcing `RULES.md §4`.
 - [blog-review](.agents/skills/blog-review/SKILL.md): Four-lens adversarial review (technical accuracy, readability/voice, visual/chart audit, Hugo & security gate).
 - [blog-viz](.agents/skills/blog-viz/SKILL.md): Diagram and quantitative benchmark chart routing, theme palette, `/atlas/` wiring, and visual self-critique SOP.
 

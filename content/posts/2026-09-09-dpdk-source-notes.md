@@ -1,5 +1,5 @@
 ---
-title: "【源码】DPDK：从 PCIe、DMA 与 Descriptor 到 PMD 快路径"
+title: "DPDK：从 PCIe、DMA 与 Descriptor 到 PMD 快路径"
 slug: "dpdk-source-notes"
 date: 2026-09-09T00:00:00+08:00
 lastmod: 2026-10-07T00:00:00+08:00

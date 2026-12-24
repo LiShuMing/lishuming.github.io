@@ -1,5 +1,8 @@
 ---
-title: "【设计】Liminalis Radar：一个可降级的数据库信息雷达"
+title: "Liminalis Radar：一个可降级的数据库信息雷达"
+slug: "py-radar-source-notes"
+aliases:
+  - "/2026/08/22/设计liminalis-radar一个可降级的数据库信息雷达/"
 date: 2026-08-22T00:00:00+08:00
 lastmod: 2026-10-08T00:00:00+08:00
 categories:

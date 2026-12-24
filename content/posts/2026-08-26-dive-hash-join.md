@@ -1,5 +1,5 @@
 ---
-title: "【源码】深入 Hash Join：从内存哈希表到分区 Spill"
+title: "深入 Hash Join：从内存哈希表到分区 Spill"
 date: 2026-08-26T00:00:00+08:00
 lastmod: 2026-10-28T00:00:00+08:00
 slug: "dive-hash-join"

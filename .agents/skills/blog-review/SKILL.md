@@ -39,10 +39,11 @@ Read [Review Rubric](./references/review-rubric.md) and evaluate the post throug
    - Re-derive math inequalities/formulas and verify units (`ms`, `tok/s`, `GB/s`, `FLOPs/Byte`, `Hz`).
    - Verify benchmark fairness (same hardware, precision, dataset, warmup, parity check) and whether claims outrun measured evidence.
    - Check pinned source paths, short commit prefixes (`7–8` hex chars), and paper references (use `zoekt`/`qmd` or primary links when verifying).
-2. **Lens 2 · First-Principles & Prose Editor**
-   - Check the opening 3 paragraphs: does it hook with a real physical/engineering contradiction, or stall in throat-clearing / meta-summaries?
-   - Check causal flow, concrete-before-abstract progression, heading budget (5–9 `##`), jargon unpacking, and elimination of clichés/disclaimer spam.
-   - Check **corpus overlap** via `rg` / `qmd`: does this post duplicate an earlier post without clear division of labor and mutual links?
+2. **Lens 2 · First-Principles, Grounding & Human-Voice Editor (`RULES.md §4`)**
+   - Check the opening 3 paragraphs: does it pull the reader into one concrete scene or puzzle, or fall into a formulaic "3 walls / 3 pain points" AI opener or throat-clearing summary?
+   - **Grounding check**: does any paragraph lean on an ungrounded jargon term or class name before explaining the physical intuition in plain Chinese?
+   - **Second-Read & AI-tell audit** (see `blog-humanize`): flag dense em-dashes (`——`), decorative bold spam, hype words (`暴涨/断崖/一针见血/瞬间/彻底`), long tangled sentences (`> 85` chars), cold-open paragraphs lacking causal connection, and robotic `本文/我们` spec-sheet voice.
+   - Check heading budget (5–9 `##`) and **corpus overlap** via `rg` / `qmd`: does this post duplicate an earlier post without clear division of labor and mutual links?
 3. **Lens 3 · Visual & Data-Storytelling Critic**
    - Verify every diagram lives in `static/images/diagrams/` (so `/atlas/` indexes it) and matches the post's core mechanism rather than restating a trivial sentence.
    - For D2/Graphviz/matplotlib/hand-SVG visuals, rasterize via `resvg --zoom 2 --font-family "Noto Sans SC"` and inspect pixels (`<= 2` images at a time) for text clipping, overlap, or CJK font tofu. For Archify visuals, verify `finalize` / `browser-check` receipt.

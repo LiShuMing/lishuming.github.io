@@ -41,9 +41,10 @@ Design the outline around **5–9 top-level `##` sections** with clear causal pr
 5. **Durable Engineering Takeaways**: 3–4 non-obvious principles that survive framework churn.
 6. **Appendix: Environment, Short Commit Baselines & Reproduction Commands**: Always at the **end**.
 
-## Phase 3: Writing Discipline & Hugo Math Contract
+## Phase 3: Writing Discipline, Human Voice & Hugo Math Contract
 
-- Follow all prose rules in [AGENTS.md](../../../AGENTS.md): concrete before abstract, smooth causal transitions, balanced trade-off voice, zero AI-filler clichés, zero disclaimer spam, zero raw template labels.
+- Follow all prose and readability rules in [RULES.md §4](../../../RULES.md) and [AGENTS.md](../../../AGENTS.md): **ground every concept before leaning on it**, open with one concrete scene instead of a "3-walls" numbered template, keep paragraphs causally stitched, cut em-dash/bold spam and hype adjectives, and use natural `我` for personal experiments.
+- Run [blog-humanize](../blog-humanize/SKILL.md) (5-pass grounding, stitching, and Second-Read pass) before moving to final review — or pair with `~/.agents/skills/writing-beats` / `writing-shape` for interactive beat-by-beat drafting.
 - **Inline Math**: MUST use `\(...\)` (NEVER single-dollar `$...$`).
 - **Display Math**: Use `$$...$$` or `\[...\]`.
 - Set `math: true` in YAML frontmatter whenever any TeX math is used.

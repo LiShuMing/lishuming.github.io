@@ -1,5 +1,5 @@
 ---
-title: "【Paper】数据库系统论文精读：从现代硬件到工业自治"
+title: "数据库系统论文精读：从现代硬件到工业自治"
 slug: "database-paper-reading-notes"
 date: 2026-08-23T20:21:00+08:00
 lastmod: 2026-11-12T00:00:00+08:00

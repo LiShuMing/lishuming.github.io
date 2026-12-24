@@ -86,8 +86,23 @@ OPENING_META = [
     "检索窗口",
     "覆盖窗口",
 ]
+HYPE_WORDS = [
+    "一针见血",
+    "天壤之别",
+    "瞬间",
+    "断崖",
+    "暴涨",
+    "暴跌",
+    "彻底",
+    "震撼",
+    "颠覆",
+    "无懈可击",
+]
 
 RAW_LABEL_RE = re.compile(r"^(?:[-*]\s*)?(?:\*\*)?(?:主张|机制|适用|不适用)(?:\*\*)?[：:]", re.MULTILINE)
+THREE_WALLS_OPENER_RE = re.compile(r"^\s*[1-3]\.\s+\*\*[^*\n]{2,40}\*\*[：:]", re.MULTILINE)
+BOLD_SPAN_RE = re.compile(r"\*\*[^*\n]{2,80}\*\*")
+MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
 SHA40_RE = re.compile(r"(?<![/\w=])([0-9a-f]{40})(?![\w])")
 IMG_RE = re.compile(r"!\[[^\]]*\]\(([^)]+)\)")
 HTML_DIAG_RE = re.compile(r"\((/diagrams/[^)]+\.html)\)")
@@ -178,6 +193,62 @@ def strip_code_keep_lines(body: str) -> str:
     return no_inline
 
 
+def extract_plain_prose(body: str) -> str:
+    """Strip code, math, tables, images, headings, and link URLs to measure pure prose readability."""
+    text = re.sub(r"```.*?```", "", body, flags=re.DOTALL)
+    text = re.sub(r"\$\$.*?\$\$|\\\[.*?\\\]", "", text, flags=re.DOTALL)
+    text = re.sub(r"\\\(.*?\\\)", "", text)
+    text = IMG_RE.sub("", text)
+    prose_lines: list[str] = []
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.startswith(("#", "|", "---", "```")):
+            continue
+        line_clean = MD_LINK_RE.sub(r"\1", s)
+        line_clean = re.sub(r"`[^`\n]+`", "code", line_clean)
+        prose_lines.append(line_clean)
+    return "\n".join(prose_lines)
+
+
+def measure_readability(body: str) -> dict[str, object]:
+    """Compute RULES.md §4 readability & AI-tell metrics on pure prose."""
+    prose = extract_plain_prose(body)
+    char_count = max(1, len(re.sub(r"\s+", "", prose)))
+    kchars = char_count / 1000.0
+
+    em_dashes = prose.count("——")
+    bold_spans = len(BOLD_SPAN_RE.findall(prose))
+    hype_counts = {w: prose.count(w) for w in HYPE_WORDS if prose.count(w) > 0}
+    hype_total = sum(hype_counts.values())
+
+    # Strip bold markers before sentence length check
+    prose_no_bold = prose.replace("**", "")
+    long_sentences = 0
+    for para in prose_no_bold.splitlines():
+        if re.match(r"^(?:[-*+>]|\d+\.)\s+", para):
+            continue
+        for sent in re.split(r"[。！？!?]", para):
+            s = sent.strip()
+            if len(s) > 110:
+                long_sentences += 1
+
+    # Check formulaic 3-bullet bold opener before first H2
+    before_h2 = body.split("\n## ", 1)[0][:1200]
+    three_walls_opener = len(THREE_WALLS_OPENER_RE.findall(before_h2)) >= 3
+
+    return {
+        "prose_chars": char_count,
+        "em_dashes": em_dashes,
+        "em_dash_per_1k": round(em_dashes / kchars, 2),
+        "bold_spans": bold_spans,
+        "bold_per_1k": round(bold_spans / kchars, 2),
+        "hype_total": hype_total,
+        "hype_counts": hype_counts,
+        "long_sentences": long_sentences,
+        "three_walls_opener": three_walls_opener,
+    }
+
+
 def is_likely_math(expr: str) -> bool:
     """Distinguish inline LaTeX math from prose currency or shell vars."""
     if re.search(r"\\[a-zA-Z]+|[_^]|\\text|\\in|\\approx|\\le|\\ge|\\times", expr):
@@ -207,6 +278,15 @@ def lint_post(path: Path) -> list[Finding]:
     # 1. Frontmatter checks
     if not fm.get("title"):
         findings.append(Finding("ERROR", "FRONTMATTER_TITLE", rel, "Missing frontmatter `title`."))
+    elif re.match(r"^[【\[]", str(fm.get("title", ""))):
+        findings.append(
+            Finding(
+                "WARN",
+                "TITLE_BRACKET_PREFIX",
+                rel,
+                f"Title uses ad-hoc bracket prefix (`{str(fm['title'])[:24]}…`); follow unified title style (RULES.md §4).",
+            )
+        )
     if is_modern and not fm.get("description"):
         findings.append(Finding("WARN", "FRONTMATTER_DESC", rel, "Missing frontmatter `description`."))
     if is_2026_plus and not fm.get("slug"):
@@ -305,6 +385,57 @@ def lint_post(path: Path) -> list[Finding]:
             findings.append(Finding("WARN", "PROSE_SHA40", rel, "Contains 40-char Git SHA in prose (use 7–8 char prefix)."))
         if BOX_ASCII_RE.search(body):
             findings.append(Finding("WARN", "ASCII_BOX_ART", rel, "Contains ASCII box-drawing diagram; replace with SVG."))
+
+        # RULES.md §4 readability & AI-tell checks (WARN only; never block builds)
+        metrics = measure_readability(body)
+        if metrics["three_walls_opener"]:
+            findings.append(
+                Finding(
+                    "WARN",
+                    "STYLE_THREE_WALLS_OPENER",
+                    rel,
+                    "Opening uses formulaic numbered bold 3-item list; prefer one concrete scene/puzzle (RULES.md §4).",
+                )
+            )
+        if int(metrics["em_dashes"]) >= 5 and float(metrics["em_dash_per_1k"]) > 3.5:
+            findings.append(
+                Finding(
+                    "WARN",
+                    "STYLE_EM_DASH_DENSE",
+                    rel,
+                    f"High em-dash density: {metrics['em_dashes']} (`{metrics['em_dash_per_1k']}/1k chars`, target <= 3.0).",
+                )
+            )
+        if int(metrics["bold_spans"]) >= 15 and float(metrics["bold_per_1k"]) > 12.0:
+            findings.append(
+                Finding(
+                    "WARN",
+                    "STYLE_BOLD_DENSE",
+                    rel,
+                    f"High bold density: {metrics['bold_spans']} spans (`{metrics['bold_per_1k']}/1k chars`, target <= 12.0).",
+                )
+            )
+        if int(metrics["hype_total"]) >= 5:
+            top = ", ".join(
+                f"{w}×{c}" for w, c in sorted(dict(metrics["hype_counts"]).items(), key=lambda kv: -kv[1])[:4]
+            )
+            findings.append(
+                Finding(
+                    "WARN",
+                    "STYLE_HYPE_WORDS",
+                    rel,
+                    f"Frequent hype/drama wording ({metrics['hype_total']} hits: {top}); prefer calm literal verbs (RULES.md §4).",
+                )
+            )
+        if int(metrics["long_sentences"]) >= 6:
+            findings.append(
+                Finding(
+                    "WARN",
+                    "STYLE_LONG_SENTENCE",
+                    rel,
+                    f"{metrics['long_sentences']} prose sentences exceed 110 chars; split for Second-Read clarity (RULES.md §4).",
+                )
+            )
 
     # 5. RULES.md §2 security scan (NEVER print matched values!)
     active_security_patterns = load_local_security_patterns()
@@ -430,11 +561,42 @@ def main() -> int:
     parser.add_argument("--site", type=str, default="", help="Validate a built Hugo output directory.")
     parser.add_argument("--strict-warn", action="store_true", help="Exit non-zero on WARN findings too.")
     parser.add_argument("--summary-only", action="store_true", help="Print counts per code and errors only.")
+    parser.add_argument(
+        "--readability-report",
+        action="store_true",
+        help="Print ranked RULES.md §4 readability & AI-tell metrics for selected posts.",
+    )
     args = parser.parse_args()
 
     if not args.post and not args.check_all and not args.site:
         parser.print_help()
         return 2
+
+    if args.readability_report:
+        posts = collect_posts(args.post, args.check_all)
+        rows = []
+        for post in posts:
+            text = post.read_text(encoding="utf-8")
+            _fm, body, _ = parse_frontmatter(text)
+            m = measure_readability(body)
+            score = (
+                (3 if m["three_walls_opener"] else 0)
+                + max(0.0, float(m["em_dash_per_1k"]) - 3.0) * 1.5
+                + max(0.0, float(m["bold_per_1k"]) - 10.0) * 0.4
+                + int(m["hype_total"]) * 0.8
+                + max(0, int(m["long_sentences"]) - 3) * 0.6
+            )
+            rows.append((score, post.name, m))
+        rows.sort(key=lambda r: -r[0])
+        print(f"{'Score':>5} | {'Em/1k':>5} | {'Bld/1k':>6} | {'Hype':>4} | {'Long':>4} | {'3W':>2} | Post")
+        print("-" * 88)
+        for score, name, m in rows[:25]:
+            print(
+                f"{score:5.1f} | {float(m['em_dash_per_1k']):5.2f} | {float(m['bold_per_1k']):6.2f} | "
+                f"{int(m['hype_total']):4d} | {int(m['long_sentences']):4d} | "
+                f"{'Y' if m['three_walls_opener'] else '-':>2} | {name}"
+            )
+        return 0
 
     findings: list[Finding] = []
     posts = collect_posts(args.post, args.check_all)

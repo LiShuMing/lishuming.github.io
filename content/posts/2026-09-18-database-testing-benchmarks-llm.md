@@ -1,5 +1,5 @@
 ---
-title: "【论文】数据库测试与 Benchmark：从开源数据集、语义反例到 LLM 驱动的引擎边界探索"
+title: "数据库测试与 Benchmark：从开源数据集、语义反例到 LLM 驱动的引擎边界探索"
 date: 2026-09-18T00:00:00+08:00
 lastmod: 2026-10-07T00:00:00+08:00
 slug: "database-testing-benchmarks-llm"

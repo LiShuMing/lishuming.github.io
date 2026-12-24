@@ -1,5 +1,5 @@
 ---
-title: "【源码】深入 Calcite 优化器全链路：Hep/Volcano 骨架、谓词与 Join 重排、Cost 账本与 Trait Enforcement"
+title: "深入 Calcite 优化器全链路：Hep/Volcano 骨架、谓词与 Join 重排、Cost 账本与 Trait Enforcement"
 date: 2026-09-02T00:00:00+08:00
 lastmod: 2026-11-21T00:00:00+08:00
 slug: "dive-calcite-cost-and-traits"

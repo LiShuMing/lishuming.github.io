@@ -1,5 +1,5 @@
 ---
-title: "【源码】Dynamic Filter 穿越 Outer Join：StarRocks、Doris 与 Trino 的正确性边界"
+title: "Dynamic Filter 穿越 Outer Join：StarRocks、Doris 与 Trino 的正确性边界"
 date: 2026-08-24T00:00:00+08:00
 lastmod: 2026-11-12T00:00:00+08:00
 slug: "dynamic-filter-through-outer-join"

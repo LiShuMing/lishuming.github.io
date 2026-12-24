@@ -1,5 +1,5 @@
 ---
-title: "【源码】seekdb：AI-Native 数据库的 Change Stream、双层 HNSW 与 COW Sandbox"
+title: "seekdb：AI-Native 数据库的 Change Stream、双层 HNSW 与 COW Sandbox"
 slug: "seekdb-ai-native-source-notes"
 date: 2026-08-26T00:00:00+08:00
 lastmod: 2026-11-12T00:00:00+08:00

@@ -2,7 +2,7 @@
 title: "从单机原型到 Agent 原生分析引擎：Vela 架构演进、实测与下一阶段 Roadmap"
 slug: "vela-engine-roadmap-and-agent-native-analytics"
 date: 2026-12-20T13:10:00+08:00
-lastmod: 2026-12-20T13:10:00+08:00
+lastmod: 2026-12-24T15:05:00+08:00
 categories:
   - 数据库
   - AI Infra
@@ -19,16 +19,13 @@ toc: true
 math: true
 ---
 
-对自研分析型数据库而言，跑通 TPC-H 22/22 和 TPC-DS 99/99 往往是一个极具迷惑性的里程碑。单条查询在干净内存里跑出正确结果，很容易让人误以为引擎已经“接近可用”——直到你把它真正放进两个现实场景：一边是并发长连接、倾斜分布与超内存排序的常规分析负载，另一边是正在成为数据库新主力的 **AI Agent**。
+对自研分析型数据库来说，跑通 TPC-H 22/22 和 TPC-DS 99/99 很容易给人一种错觉，以为引擎已经“快能用了”。可真把它当常驻服务拉起来，放进两个真实的现场里，原型机的底裤很快就会露出来。
 
-这两类负载会在四个意想不到的位置同时击穿一个单机原型：
+第一个现场是常规的多用户并发分析。我刚给 HTTP 接口打开 Keep-Alive 复用连接，就撞见一个尴尬的故障：客户端只要挂着 12 条空闲连接不关，后端那 2–8 个工作线程的计算池就会全线卡死，新查询只能在 `accept` 队列里干等。好不容易把查询放进去，如果没做算子级执行画像和取消链路，慢查询既看不清卡在扫描还是连接，也停不下来。再碰上有列相关性的过滤条件，或者一张超出内存的大表 `ORDER BY`，优化器估算偏出几个数量级，进程直接奔着 OOM 去。哪怕底层扫描已经压到几十毫秒，把 18,000 行结果逐格拼成对齐 ASCII 表格或 JSON，序列化 CPU 照样会把内核省出来的时间全吃掉。
 
-1. **连接池饿死与黑盒排障**：为了复用 TCP 连接引入 HTTP/1.1 Keep-Alive 后，如果一个工作线程直接绑死一条长连接，客户端只要挂起 12 条空闲连接，后端仅有 2–8 个工作线程的计算池就会瞬间全线假死；更棘手的是，没有算子级执行画像与查询取消链路，慢查询既看不清耗时落在扫描、连接还是排序，也无法中途止损。
-2. **内存无界与计划失真**：没有基于代价的基数反馈与外部落盘（Spill-to-Disk），一条遇到列相关性的过滤条件会把优化器的独立性假设拉偏几个数量级，而一次大表 `ORDER BY` 会直接把进程送进 OOM Killer。
-3. **传输序列化悄悄吃掉内核红利**：当底层扫描已经压缩到几十毫秒时，把 18,000 行结果逐格格式化成对齐 ASCII 文本或 JSON 字符串，CPU 序列化本身就会成为新的主瓶颈。
-4. **LLM Agent 的“盲探”使用方式**：人类分析师会先看表结构、写 `LIMIT 20`、再逐步下钻；而 Agent 习惯直接发 `SELECT *`、拼错列名反复重试、在多表探索里随手写出笛卡尔积、或者对未过滤的百万行全表调用昂贵的 `AI_CLASSIFY` 语义算子——传统数据库既没有 Token 预算意识，也没有“零扫描预检 + 物化句柄下钻”的交互原语。
+第二个现场更有意思：现在调数据库的不只是人，还有 AI Agent。人类分析师查数前会先看表结构、加个 `LIMIT 20` 试探，再一步步下钻。Agent 可没这么客气，它习惯一上来就丢一条 `SELECT *`，拼错列名就反复盲试，多表关联时随手写出笛卡尔积，或者直接拿百万行未过滤的大表去调昂贵的 `AI_CLASSIFY` 语义算子。传统数据库既不懂什么叫上下文 Token 预算，也没有“先零扫描预检、再存句柄按需下钻”的交互原语。
 
-本文记录我们近期对个人自研分析引擎 [Vela]({{< relref "/projects/vela" >}})（Apache Calcite / Substrait 前端 + 纯安全 Rust Arrow 列存引擎 `veladb`）做的一次系统性架构收敛与演进（基线提交 `684da85`）。此前我们在单点原理笔记中分别拆解过 [Calcite 的代价与物理属性]({{< relref "2026-09-02-dive-calcite-cost-and-traits.md" >}})、[Hash Join 的构建与探测机制]({{< relref "2026-08-26-dive-hash-join.md" >}})、[AI Functions 与语义数据管线]({{< relref "2026-11-20-ai-functions-and-llm-data-pipelines.md" >}}) 以及 [Coding Agent Runtime 与 MCP 协议边界]({{< relref "2026-12-20-coding-agent-streaming-multiagent-and-mcp-discovery.md" >}})；这篇文章则把这些设计原则真正落进同一套可运行的系统里，用 **TPC-H SF1 全量 22/22 对标同机 DuckDB 1.1.3** 与 **M1–M4 / Agent 机制微基准** 给出诚实的量化账本，并据此反推面向后续迭代的 **V2 Roadmap**。
+最近我把个人自研分析引擎 [Vela]({{< relref "/projects/vela" >}})（Apache Calcite / Substrait 前端 + 纯安全 Rust Arrow 列存引擎 `veladb`）做了一次系统的架构收敛和演进（基线提交 `684da85`）。之前几篇笔记里，我零散拆过 [Calcite 的代价与物理属性]({{< relref "2026-09-02-dive-calcite-cost-and-traits.md" >}})、[Hash Join 的构建与探测机制]({{< relref "2026-08-26-dive-hash-join.md" >}})、[AI Functions 与语义数据管线]({{< relref "2026-11-20-ai-functions-and-llm-data-pipelines.md" >}}) 以及 [Coding Agent Runtime 与 MCP 协议边界]({{< relref "2026-12-20-coding-agent-streaming-multiagent-and-mcp-discovery.md" >}})。这一次，我把这些想法真正落进同一套能跑的服务里。在同机环境下，我用 TPC-H SF1 全量 22/22 直接对标 DuckDB 1.1.3，再补上一组 M1–M4 和 Agent 机制的微基准，把诚实的账本和 V2 Roadmap 一起理出来。
 
 ![Vela 684da85 四层演进与 Agent 原生全栈架构：客户端/MCP、Calcite 控制面、纯安全 Rust 执行治理内核与 Arrow MVCC / TableProvider 存储层](/images/diagrams/db-vela-evolution-and-agent-architecture.svg)
 
@@ -36,83 +33,95 @@ math: true
 
 ## 一、从“能跑基准”到“可控服务”：为什么先补 M1 治理，而不是继续堆算子？
 
-在把历史遗留执行分支收敛为 **Calcite + Rust `veladb`** 单一主线后（早期增量流式试验模块 `dbsp/` 已在此前的 `4c5f506` 中独立移出仓库，使核心主线彻底聚焦 OLAP 批分析与服务化演进），我们并没有立刻去追更多冷门算子，而是先补齐了 **M1（稳定性、资源治理与可观测性）**。原因很朴素：如果执行层没有统一的追踪、限流和止损语义，后续任何性能优化都既难以归因，也无法安全上线。
+此前在 `4c5f506` 中，我把早期的增量流式试验模块 `dbsp/` 独立移出了仓库，把代码主线收拢到 Calcite 加 Rust `veladb` 的 OLAP 批分析与服务化路径上。收拢之后，我并没有急着去追更多冷门算子，而是先补齐了 M1（稳定性、资源治理与可观测性）。想法很简单：执行层要是连统一的耗时画像、内存限额和止损开关都没有，后面做任何提速既说不清瓶颈在哪，也没法放心放到线上跑。
 
 ### 1.1 解耦 Keep-Alive I/O 与有界计算池
 
-在旧版 `veladb.rs` 里，HTTP 服务采用固定大小线程池直接 `accept()` 并循环读取 Keep-Alive 请求。一旦并发客户端数量超过计算线程数（哪怕这些连接在请求间隙完全空闲），新请求就会在内核 `accept` 队列里无限排队。
+先看开头撞上的连接池假死。旧版 `veladb.rs` 用固定大小的线程池直接 `accept()` 并循环读 Keep-Alive 请求。一条连接哪怕只是发呆，也会死死占住一个计算线程；并发客户端一超过线程数，后面的请求就被堵在门外。
 
-解法是把 **连接生命周期** 与 **计算并发度** 彻底拆开：
-- 每条 TCP 连接由轻量 I/O 线程持有状态与读超时，负责帧解析与响应写回，不占用计算配额；
-- 真正的 SQL/Substrait 执行请求统一提交到受 `VELADB_COMPUTE_THREADS` 约束的有界计算池，配合 `Arc<RwLock<Engine>>` 实现多读并发、写独占一致；
-- 同时在进程内引入全局 `ThreadBudget`（`src/runtime.rs`），在并行扫描与并行探测算子派生子线程前先申请剩余线程配额，避免 \(N\) 个并发查询各自开 \(P\) 个线程造成 \(N \times P\) 的 CPU 过订（Oversubscription）与上下文切换抖动。
+解法是把“连接生命周期”和“计算并发度”拆成两层：
 
-同时，我们在一次集成排障中踩过一个细小但典型的网络帧坑：非分块响应原先分两次 `write_all` 分别写 HTTP Header 与 Body，导致高吞吐下容易拆成两个 TCP 段，弱客户端单次 `recv()` 只读到响应头。合并为单次连续缓冲写入后，既减少了系统调用，也消除了拆包毛刺。
+- 每条 TCP 连接交给轻量的 I/O 线程管状态、读超时、解析帧和写回响应，不占计算名额；
+- 真正要跑 SQL 或 Substrait 的请求，统一投进受 `VELADB_COMPUTE_THREADS` 限制的有界计算池，配合 `Arc<RwLock<Engine>>` 做到多读并发、写独占一致；
+- 进程内再配一个全局 `ThreadBudget`（`src/runtime.rs`）。并行扫描和并行探测算子派生子线程之前，得先从预算池里领额度，防止 \(N\) 个并发查询各自开 \(P\) 个线程，弄出 \(N \times P\) 的 CPU 过订（Oversubscription）和频繁上下文切换。
+
+顺手修掉的还有一次集成排障里踩到的网络帧坑。非分块响应原先分两次 `write_all` 分别写 HTTP Header 和 Body，高吞吐下容易被拆成两个 TCP 段，简单的客户端单次 `recv()` 只拿到响应头就停了。合并成单次连续缓冲写出后，既少了系统调用，也消掉了拆包毛刺。
 
 ### 1.2 统一 `QueryContext`、算子级 `EXPLAIN ANALYZE` 与零克隆 Spool
 
-我们在 Rust 内核抽象了贯穿整条物理执行树的 `QueryContext`（`src/runtime.rs`），把四类治理原语绑定到同一个全链路 `X-Vela-Query-Id` 上：
+线程管住了，接下来得给每条查询安上“电表”和“急停按钮”。我在 Rust 内核里抽出了贯穿整棵物理执行树的 `QueryContext`（`src/runtime.rs`），把四项治理能力挂到同一个全链路 `X-Vela-Query-Id` 下面。
 
-1. **协作式取消与超时（`CancelToken`）**：通过 `X-Vela-Timeout-Ms` 或 `POST /queries/cancel` 触发原子取消标记；扫描、哈希构建/探测、聚合和排序每处理 `2048` 行检查一次位掩码（`idx & 2047 == 0`），把取消开销摊薄到可忽略，并按错误语义精确映射 HTTP 状态码（超时 `408`、主动取消 `499`、内存超限 `429`、参数/语法错误 `400`、上游路由失败 `502/503/504`）。
-2. **层级内存记账（`MemoryPool` / `MemoryTracker` / `MemoryGuard`）**：利用 RAII 守卫在算子分配行缓冲与哈希表时原子预留字节并在离开作用域时自动释放。一旦触发硬上限（`X-Vela-Max-Memory-Bytes` 或全局配额），立即返回结构化 `Error::ResourceLimit`（HTTP `429`），绝不放任进程被操作系统 OOM 击杀。
-3. **算子级 `EXPLAIN ANALYZE`**：打开 `X-Vela-Analyze: true` 后，每个物理算子都会记录 `exec_mode`（`vectorized` / `row_fallback` / `spill` / `spool`）、`rows_in` / `rows_out`、`batches`、`zonemap_pruned_chunks` / `zonemap_total_chunks`、`runtime_filter_pruned`、`spill_bytes`、`ai_udf_calls` / `ai_udf_cache_hits`、`wall_us` 和 `peak_mem_bytes`，通过响应头 `X-Vela-Profile` 回传前端并同时汇总到 FE+BE 联合的 Prometheus `/metrics/all`。
-4. **零克隆 `SpoolCache`**：针对 CTE 复用和重复子计划，把原本每次命中都深拷贝整份 `Vec<Row>` 的缓存改为 `Arc<Vec<Row>>` 共享引用，并在 `FrontendServer` 中加入优雅停机（`stop(2)` + 线程池排干）。
+第一项是协作式取消与超时（`CancelToken`）。调用方发 `X-Vela-Timeout-Ms` 或调 `POST /queries/cancel` 会拨动原子取消标记。扫描、哈希构建和探测、聚合、排序每处理 `2048` 行检查一次位掩码（`idx & 2047 == 0`），把检查成本摊薄到几乎感觉不到。不同失败原因也精确映射成 HTTP 状态码：超时 `408`、主动取消 `499`、内存超限 `429`、参数或语法错误 `400`、上游路由失败 `502/503/504`。
+
+第二项是层级内存记账（`MemoryPool` / `MemoryTracker` / `MemoryGuard`）。算子每次分配行缓冲或哈希表，都要拿一份 RAII 守卫原子预留字节数，离开作用域自动归还。一旦撞上单查询限额（`X-Vela-Max-Memory-Bytes`）或全局配额，内核直接返回结构化的 `Error::ResourceLimit`（HTTP `429`），不把进程交给操作系统的 OOM Killer 处决。
+
+第三项是算子级 `EXPLAIN ANALYZE`。带上 `X-Vela-Analyze: true` 后，每个物理算子都会记录执行模式与流量计数，包括 `exec_mode`（`vectorized` / `row_fallback` / `spill` / `spool`）、`rows_in` / `rows_out` 与 `batches`。同时还会记下裁剪和资源指标：`zonemap_pruned_chunks` / `zonemap_total_chunks`、`runtime_filter_pruned`、`spill_bytes`、`ai_udf_calls` / `ai_udf_cache_hits`、`wall_us` 与 `peak_mem_bytes`。这些明细随响应头 `X-Vela-Profile` 回传前端，同时汇入 FE+BE 联合的 Prometheus `/metrics/all`。
+
+第四项是零克隆 `SpoolCache`。面对 CTE 复用和重复子计划，原来每次命中缓存都要深拷贝整份 `Vec<Row>`，现在改成 `Arc<Vec<Row>>` 共享引用。前端 `FrontendServer` 也顺带加上了优雅停机（`stop(2)` 加线程池排干）。
 
 ---
 
 ## 二、执行层提速与内存底线（M2）：ZoneMap、RuntimeFilter、组合式 Batch 与 RAII Spill
 
-有了算子级 `EXPLAIN ANALYZE` 这双眼睛，执行层（M2）的改造就能精准对准真实热点，而不是盲目重构。
+有了算子级 `EXPLAIN ANALYZE` 这双眼睛，M2 的执行层改造就不用猜着优化了，直接对着热点下手。
 
 ### 2.1 扩展 `ChunkZone` 到浮点与文本
 
-Vela 的列存表把列数据按 `8,192` 行切分为不可变 Chunk。早期 `ChunkZone` 仅记录 `Int` 和 `Date` 的 `min/max`，导致大量带分数阈值或区域编码过滤的查询不得不全表扫描。我们在 `storage/column/mod.rs` 中补齐了 `FloatRange`（显式跳过 `NaN` 污染并按总序比较边界）与 `TextRange`（按 UTF-8 字典序维护块级最小/最大字符串），并在 `execution/vector/filter.rs` 中将跳过的 Chunk 数直接回报 `QueryContext`。
+Vela 的列存表把数据按 `8,192` 行切成不可变的小块（Chunk）。给每个块记下这一列出现过的最小值和最大值，就是常见的 ZoneMap：查 `score >= 1700.0` 时，只要某块的最大值小于 `1700.0`，整块可以直接跳过。
+
+早期 `ChunkZone` 只记了 `Int` 和 `Date` 的 `min/max`，遇到带浮点分数或字符串区域编码的过滤条件，引擎还是只能老老实实全表扫描。我在 `storage/column/mod.rs` 里补齐了 `FloatRange`（显式跳过 `NaN` 污染并按总序比较边界）和 `TextRange`（按 UTF-8 字典序维护最小和最大字符串），再在 `execution/vector/filter.rs` 里把跳过的 Chunk 数直接回报给 `QueryContext`。
 
 ### 2.2 把 `IntRuntimeFilter` 真正接进热路径：一次真实的架构纠偏
 
-在星型模型多表连接里，维度表过滤后往往只剩几行或几百行，而事实表动辄百万行。即使哈希连接已经把小表作为 Build 侧，大表 Probe 侧仍需为每一行做哈希表查找与内存随机访问。
+块级剪枝能挡掉单表里的无关数据，可到了星型模型的多表连接，维表过滤完往往只剩几行或几百行，事实表却动辄百万行。哪怕哈希连接把小表放在了 Build 侧，大表 Probe 侧每读一行还是得去查哈希表，付出随机访存的代价。
 
-我们实现了零 `unsafe` 的 64-bit 分块布隆过滤器加范围边界 `IntRuntimeFilter`（以及 `TextRuntimeFilter`，`execution/runtime_filter.rs`）。设构建侧不同键数为 \(m\)，取 2 幂位图大小 \(B\) 与双独立 64 位哈希（SplitMix64 混洗），理论误判率近似满足：
+常见的提速办法是加一道“运行时过滤器”（RuntimeFilter）：小维表建完哈希表后，顺手记录所有键的最小最大值，再压成一张极小的位图（布隆过滤器），推给大表扫描侧当第一道筛子。我在 `execution/runtime_filter.rs` 里写了零 `unsafe` 的 64-bit 分块布隆过滤器加范围边界 `IntRuntimeFilter`（以及 `TextRuntimeFilter`）。设构建侧不同键数为 \(m\)，取 2 幂位图大小 \(B\) 和双独立 64 位哈希（SplitMix64 混洗），理论误判率近似满足：
 
 $$p_{\text{fp}} \approx \left(1 - e^{-k m / B}\right)^k$$
 
-任何键只要落在 \([\min, \max]\) 之外或任一探针位为 `0`，即可在 L1 缓存内直接淘汰，且数学上保证 **零假阴性（False Negative = 0）**。
+任何键只要落在 \([\min, \max]\) 之外，或者任一探针位是 `0`，就能在 L1 缓存里直接拦下，而且数学上保证零假阴性（False Negative = 0）。
 
-最初我们把 `IntRuntimeFilter` 接入了 `physical/join.rs`（`InputPlan::Join`）和新建的组合式 `BatchOperator` 管线（`execution/batch.rs`），却在端到端验证里抓到一个极具启发性的现象：对一条典型的两表内连接聚合查询，实测 `EXPLAIN ANALYZE` 显示 `runtime_filter_pruned = 0`。顺着 `X-Vela-Profile` 反查执行树才发现，Vela 的 Substrait 物理规划器会把绝大多数多表内连接与星型聚合折叠进 `JoinedTable::int_key_join`（供 `NamedInnerJoin`、`CrossJoinPlan` 与 `JoinHashAggregate` 共用），而不会落入通用的 `InputPlan::Join`！
+不过，第一次接完之后我却撞上了一个挺有意思的意外。我先把 `IntRuntimeFilter` 挂进了 `physical/join.rs`（`InputPlan::Join`）和新建的组合式 `BatchOperator` 管线（`execution/batch.rs`），然后跑了一条典型的两表内连接聚合查询，满怀期待地翻开 `EXPLAIN ANALYZE`——结果 `runtime_filter_pruned` 赫然写着 `0`。
 
-把 `IntRuntimeFilter` 直接内嵌进 `JoinedTable::int_key_join`（`execution/join.rs`）并把 `CrossPlan` 的派生子查询同步接入 `QueryContext` 后，全引擎所有星型内连接瞬间共享了 RuntimeFilter 裁剪能力——在后文 18,000 × 2 的受控实测中，**`17,982 / 18,000`（`99.90%`）** 的 Probe 行在触碰 `HashMap` 之前就被拦截（2 条真命中 + 16 条布隆误判，实测误判率仅 `0.09%`）。
+顺着 `X-Vela-Profile` 反查执行树才看明白：Vela 的 Substrait 物理规划器会把绝大多数多表内连接与星型聚合折叠进 `JoinedTable::int_key_join`（`NamedInnerJoin`、`CrossJoinPlan` 和 `JoinHashAggregate` 共用的路径），压根不会走到通用的 `InputPlan::Join`！
+
+找准位置后，我把 `IntRuntimeFilter` 直接嵌进了 `JoinedTable::int_key_join`（`execution/join.rs`），顺带把 `CrossPlan` 的派生子查询也接进 `QueryContext`。改完以后，全引擎所有星型内连接都吃到了裁剪红利。在后面 18,000 × 2 的受控实测里，**`17,982 / 18,000`（`99.90%`）** 的 Probe 行在碰哈希表之前就被拦了下来（2 条真命中加 16 条布隆误判，实测误判率仅 `0.09%`）。
 
 ### 2.3 组合式 `RecordBatch` 管线与 RAII 外部落盘（Spill-to-Disk）
 
-为了给后续彻底摆脱 `Vec<Row>` 中间物化铺路，我们在 `execution/batch.rs` 中落地了可组合的 Arrow `RecordBatch` 算子原型（`BatchOperator`、`BatchScan`、`BatchFilter`、`execute_batch_inner_join`、`execute_batch_aggregate`），支持把构建侧产出的 `RuntimeFilter` 下推到扫描侧做 Chunk 级预剪枝，并与原生 SQL 参考路径做了严格的一致性单测对照。
+再往下看，Vela 早期在算子之间传递中间结果大量依赖按行装箱的 `Vec<Row>`，开销偏高。为了给后面拔掉 `Vec<Row>` 中间物化铺路，我在 `execution/batch.rs` 里先落了一套可组合的 Arrow 列式批次（`RecordBatch`）算子原型，包括 `BatchOperator`、`BatchScan`、`BatchFilter`、`execute_batch_inner_join` 和 `execute_batch_aggregate`。这套管线支持把构建侧生成的 `RuntimeFilter` 下推到扫描侧做 Chunk 级预剪枝，并和原生 SQL 路径跑了一套严格的一致性单测对照。
 
-而在内存底线侧，我们新增了 `execution/spill.rs`，为 `Sort` 与 `HashAggregate` 提供 **RAII 外部溢写**：
-- 当中间态估算内存超过 `VELADB_SPILL_THRESHOLD_BYTES`（或单查询头 `X-Vela-Spill-Bytes`）时，有序归并排序自动切分为固定大小的内存 Run，排序后以自描述二进制帧写入由 `TempSpillFile` 托管的临时文件，最后通过最小堆执行 K 路归并（`external_sort_rows`）；聚合则按哈希分区落盘后再逐分区收敛（`partitioned_spill_aggregate`）。
-- 临时文件借助 Rust `Drop` 语义保证无论查询成功、报错还是中途取消都会自动清理，不留磁盘孤儿。
+另一头，为了兜住大查询的内存底线，我在 `execution/spill.rs` 里给 `Sort` 和 `HashAggregate` 补了外部落盘（Spill-to-Disk）。当算子估算的内存超过 `VELADB_SPILL_THRESHOLD_BYTES`（或单查询头 `X-Vela-Spill-Bytes`）时，排序会自动切成固定大小的内存 Run，排好序后以自描述二进制帧写进 `TempSpillFile` 托管的临时文件，最后靠最小堆做 K 路归并（`external_sort_rows`）。聚合则按哈希分区落盘，再逐分区收敛（`partitioned_spill_aggregate`）。借着 Rust 的 RAII `Drop` 语义，不管查询正常跑完、报错还是中途取消，临时文件都会自动清理，不会在磁盘上留孤儿文件。
 
 ---
 
 ## 三、优化器闭环与传输协议（M3）：富统计信息、轻量 HBO 与列式流式 Wire
 
-前后端分离架构（Java Calcite FE + Rust BE）最大的工程张力在于**信息割裂**：优化器在 JVM 里凭静态假设估基数，执行引擎在 Rust 里看见真实行数，跑完却随手丢掉；同时结果集跨进程过 HTTP，编码开销极易掩盖执行提速。M3 围绕这两道裂缝做了三项闭环改造。
+Vela 采用 Java Calcite 前端加 Rust 后端的分体架构，这种切分带来一道天然的工程裂缝：优化器在 JVM 里靠静态假设猜行数，执行引擎在 Rust 里看到了真实行数，跑完却随手扔了。与此同时，结果集要跨进程走 HTTP，序列化成本很容易把执行引擎好不容易省下来的时间重新吞掉。M3 就是为了补上这两道裂缝。
 
 ### 3.1 直方图 + Top-5 MCV 与 `CardinalityFeedback`（轻量 HBO）
 
-1. **按 `commit_id` 缓存的富表统计（`storage/store/mod.rs`）**：每张表在当前快照版本上懒计算并缓存一次 `TableStats`（通过 `Box` 隔离避免枚举膨胀），除基础行数、NDV 和空值率外，补充 **16 桶等深直方图（Equi-Depth Histogram）**、**Top-5 高频值（MCV）** 以及 Float/Text Min-Max，并通过 `/stats` 下发前端。
-2. **增强选择率推导（`CatalogStats.java`）**：升级 `VelaSelectivityHandler`，支持数值与字符串范围谓词（`<, <=, >, >=`）、Calcite `SEARCH`/`Sarg`（覆盖 `BETWEEN` 与 `IN` 集合）、基于容斥原理的 `OR`（\(s(A \lor B) = s(A) + s(B) - s(A)s(B)\)）、`IS [NOT] NULL`、MCV 精确频率查表以及多列组合 NDV。
-3. **反馈驱动 CBO 闭环（`CardinalityFeedback.java`）**：仅靠单列直方图永远算不准列相关性（例如 `k < 100 AND payload LIKE 'payload-chunk-0-%'`）。我们在前端维护一个按 `(commitId, relFingerprint)` 索引的有界 LRU 反馈缓存，每次 `EXPLAIN ANALYZE` 带回后端实测 `rows_out` 后自动回灌。实测中，前述相关谓词首次估算为 `151.21` 行（相对真实 `100` 行高估 `+51.2%`），一轮反馈回灌后，二次编译立刻精准收敛至 **`100.00` 行（误差 `0.0%`）**；当表发生写入、`commit_id` 递增时，旧反馈自动失效，杜绝陈旧统计误导计划。
+第一步是把后端的表统计做厚。`storage/store/mod.rs` 为每张表在当前快照版本 `commit_id` 上懒计算并缓存一份 `TableStats`（通过 `Box` 隔离，避免枚举体积膨胀）。除了行数、NDV 和空值率，还补上了 16 桶等深直方图（Equi-Depth Histogram）、Top-5 高频值（MCV）以及 Float/Text 的 Min-Max，通过 `/stats` 下发给前端。
+
+第二步是升级前端的选择率推导（`CatalogStats.java`）。我扩展了 `VelaSelectivityHandler`，补齐数值与字符串范围谓词（`<, <=, >, >=`）、Calcite `SEARCH`/`Sarg`（覆盖 `BETWEEN` 与 `IN` 集合），以及按容斥原理算的 `OR`（\(s(A \lor B) = s(A) + s(B) - s(A)s(B)\)）。同时接入了 `IS [NOT] NULL`、MCV 精确频率查表和多列组合 NDV。
+
+第三步则用来治“单列直方图天生算不准列相关性”的老毛病。举个具体例子，像 `k < 100 AND payload LIKE 'payload-chunk-0-%'` 这样两列强相关的条件，单列统计互相乘起来一定会偏。我在前端的 `CardinalityFeedback.java` 里维护了一张按 `(commitId, relFingerprint)` 索引的有界 LRU 反馈缓存，每次 `EXPLAIN ANALYZE` 把后端实测的 `rows_out` 带回来就自动回灌。
+
+实测效果很直观：前面那条相关谓词首次估算为 `151.21` 行（相对真实 `100` 行高估了 `+51.2%`），跑完一轮回灌后，二次编译直接收敛到 **`100.00` 行（误差 `0.0%`）**。一旦表发生写入、`commit_id` 往前跳，旧反馈会自动失效，不会拿过期统计误导后面的计划。
 
 ### 3.2 流式分块传输与 `VELACOL1` 列式二进制协议
 
-在 `veladb.rs` 中，我们新增了两项传输层能力：
-- **`X-Vela-Stream: true`**：启用 HTTP/1.1 `Transfer-Encoding: chunked`，让大结果集无需等待整包拼接即可按批次流式吐出，降低首字节延迟（TTFB）与服务端峰值内存。
-- **`X-Vela-Format: columnar`（`VELACOL1`）与 `json`**：定义紧凑的列式二进制协议（魔数 `VELACOL1` + 列元数据 + 每列按位打包的 Validity Bitmap + 定长小端数值/长度前缀 UTF-8 缓冲区）。后文实测揭示了一个非常有意思的反直觉现象：在 18,000 行遥测数据上，`VELACOL1` 的字节数略大于 `json`，但端到端耗时反而快 **`1.52×`**、比 `table` 快 **`4.11×`**——因为在本地高带宽回路上，**CPU 把整数和浮点数格式化为十进制文本并做 JSON 转义的开销，远大于多传约 `226 KiB` 原始字节的内存与回路拷贝开销**。
+在跨进程传输这一段，`veladb.rs` 补了两项能力。一是 `X-Vela-Stream: true`，开启 HTTP/1.1 的 `Transfer-Encoding: chunked`，让大结果集不用等服务端攒成整包再发，而是按批次流式吐出，压低首字节延迟（TTFB）和服务端峰值内存。
+
+二是 `X-Vela-Format: columnar`（`VELACOL1`）与 `json`。我定义了一套紧凑的列式二进制协议：魔数 `VELACOL1` 开头，后面跟列元数据、每列按位打包的 Validity Bitmap，以及定长小端数值或带长度前缀的 UTF-8 缓冲区。
+
+后面的实测在这里冒出一个反直觉的结果：传输 18,000 行遥测数据时，`VELACOL1` 的字节数其实比 `json` 还要大一点，可端到端耗时反而比 `json` 快了 **1.52×**，比 `table` 快了 **4.11×**。把开销拆开看就通了：在本地高带宽回路上，多拷贝那 `226 KiB` 原始字节几乎不花时间，真正贵的是 CPU 把成千上万个整数和浮点数格式化成十进制文本、再逐字符做 JSON 转义。
 
 ---
 
 ## 四、面向 LLM/Agent 时代的重构（M4 + Agent Native）：从“给人敲 SQL”到“给智能体做数据工作台”
 
-在另一篇分析 [Coding Agent Runtime 与 MCP 协议]({{< relref "2026-12-20-coding-agent-streaming-multiagent-and-mcp-discovery.md" >}}) 的文章里，我们讨论了宿主运行时如何围绕 KV 缓存与上下文窗口治理工具调用。反过来站在**数据库引擎**这一侧看，如果把传统 JDBC/CLI 接口原封不动地包一层 MCP 喂给大模型，几乎必然撞上四堵墙：
+在另一篇分析 [Coding Agent Runtime 与 MCP 协议]({{< relref "2026-12-20-coding-agent-streaming-multiagent-and-mcp-discovery.md" >}}) 的笔记里，我从宿主运行时的角度聊过怎么围着 KV 缓存和上下文窗口治理工具调用。如果反过来站在数据库引擎这一侧，把传统 JDBC 或 CLI 简单套一层 MCP 壳子递给大模型，几乎躲不开四类故障：
 
 | Agent 查询数据库的典型故障 | 传统 OLAP 接口的盲区 | Vela 的 Agent 原生原语 |
 | :--- | :--- | :--- |
@@ -123,33 +132,38 @@ $$p_{\text{fp}} \approx \left(1 - e^{-k m / B}\right)^k$$
 
 ### 4.1 五个 Agent HTTP 端点与零依赖原生 MCP Stdio Server
 
-前端新增 `PlanAnalyzer.java` 与 `AgentEndpoint.java`，向外部统一暴露 `/agent/{schema,preflight,query,snapshot,sandbox}` 五个接口：
-- `GET /agent/schema` 输出面向大模型上下文压缩过的表结构与列统计摘要，替代多轮 `SHOW TABLES` + `DESCRIBE`；
-- `POST /agent/preflight` 在不扫一行数据的前提下完成解析、校验、CBO 成本估算与风险定级（`safe` / `warn` / `blocked`），拼错表名或列名时通过编辑距离给出 `did_you_mean`；
-- `POST /agent/query` 支持携带 `max_rows`、`max_chars` 与 `save_handle`，大结果集只把受控预览与列分布摘要送入模型上下文，完整结果原地落成 `_handle_<name>` 临时表，供 Agent 下一轮用极低成本继续聚合下钻；
-- 顶层提供零外部依赖的 Python MCP Stdio 服务端 [vela_mcp.py](https://github.com/LiShuMing/vela/blob/684da85/frontend/vela_mcp.py)（标准 JSON-RPC 2.0），将上述能力封装为 7 个即插即用工具（`vela_schema_profile`、`vela_preflight_sql`、`vela_query`、`vela_explain_analyze`、`vela_snapshot`、`vela_sandbox`、`vela_metrics`），任何支持 MCP 的 Coding Agent 可直接接入。
+为了让 Agent 查数有章法，前端新增了 `PlanAnalyzer.java` 和 `AgentEndpoint.java`，对外暴露 `/agent/{schema,preflight,query,snapshot,sandbox}` 五个接口：
+
+- `GET /agent/schema` 输出面向模型上下文压缩过的表结构与列统计摘要，一次拿齐，不用多轮来回敲 `SHOW TABLES` 和 `DESCRIBE`；
+- `POST /agent/preflight` 在不扫一行数据的前提下走完解析、校验、CBO 成本估算和风险定级（`safe` / `warn` / `blocked`），拼错表名或列名时用编辑距离给出 `did_you_mean` 提示；
+- `POST /agent/query` 支持带 `max_rows`、`max_chars` 和 `save_handle`。遇到大结果集时，只把截断后的预览和列分布摘要放进模型上下文，完整结果原地存成 `_handle_<name>` 临时表，供 Agent 下一轮低成本继续聚合下钻；
+- 顶层还配了一个零外部依赖的 Python MCP Stdio 服务端 [vela_mcp.py](https://github.com/LiShuMing/vela/blob/684da85/frontend/vela_mcp.py)（标准 JSON-RPC 2.0），把上述能力封装成 7 个即插即用工具（`vela_schema_profile`、`vela_preflight_sql`、`vela_query`、`vela_explain_analyze`、`vela_snapshot`、`vela_sandbox`、`vela_metrics`），支持 MCP 的 Coding Agent 可以直接挂上用。
 
 ### 4.2 可插拔 `TableProvider`、主从高可用与语义/向量扩展函数
 
-在 M4 可扩展层，我们同步打通了三块关键拼图，让 Vela 不仅能查库内表，还能直接成为 Agent 评测与混合检索的本地工作台：
+在 M4 的可扩展层，我顺带接通了三块拼图，让 Vela 不光能查库内表，还能顺手充当 Agent 评测和混合检索的本地工作台。
 
-1. **可插拔 `TableProvider` 与外部 JSONL 直查（`storage/provider.rs`）**：通过 `POST /external/register` 把本地 CSV、TSV 或 JSONL 文件直接注册为只读表并自动推断 Schema。Agent 运行过程中落盘的 `transcript.jsonl` 或 Eval 评测日志，无需 ETL 导入即可直接用标准 SQL 做失败率归因、延迟分位数统计与模型版本对比。
-2. **跨前后端声明式向量与批量 AI UDF（`VelaExtensions.java` + `execution/registry.rs`）**：通过 Substrait 扩展命名空间 `extension:org.vela:functions_ai_vector` 注册 `VEC_COSINE`、`VEC_L2`、`VEC_DOT` 与 `AI_CLASSIFY`、`AI_EXTRACT`（兼容 Calcite 把 SQL 字符串字面量降级为 `WireType::FixedChar` 的类型细节）。执行引擎在 SQL 结构化过滤条件（如 `WHERE severity >= 2`）裁剪完毕后，才在 `ScanProjection` / `ResultOp::Project` 阶段收集残余行的去重文本，通过一次 HTTP 批请求发往外部推理服务（`VELADB_AI_UDF_URL`，离线环境提供确定性回退），并将结果写入进程级内容寻址 `SemanticCache`，避免重复文本和跨查询反复付费——与我们在 [SQL × LLM 算子融合文章]({{< relref "2026-11-22-sql-llm-operator-fusion-and-seven-stage-ai-data-pipeline.md" >}}) 中推导的“先结构化过滤、再批去重、最后缓存复用”原则完全一致。
-3. **主从健康感知路由与零 RTT 缓存失效（`BackendRouter.java`）**：前端支持动态挂载只读副本，读流量在健康节点间轮询并在副本宕机时自动故障转移回主节点；所有后端响应统一捎带 `X-Vela-Commit-Id`，前端一旦感知版本号推进立即失效本地元数据与计划缓存，无需额外 `/catalog` 轮询往返。
+第一块是可插拔 `TableProvider` 与外部 JSONL 直查（`storage/provider.rs`）。调用 `POST /external/register`，就能把本地 CSV、TSV 或 JSONL 文件直接注册成只读表并自动推断 Schema。Agent 跑完留下的 `transcript.jsonl` 或 Eval 评测日志，不用写 ETL 脚本导入，直接上标准 SQL 就能统计失败率、延迟分位数和模型版本差异。
+
+第二块是跨前后端的声明式向量与批量 AI UDF（`VelaExtensions.java` + `execution/registry.rs`）。通过 Substrait 扩展命名空间 `extension:org.vela:functions_ai_vector`，我注册了 `VEC_COSINE`、`VEC_L2`、`VEC_DOT` 以及 `AI_CLASSIFY`、`AI_EXTRACT`（顺带兼容了 Calcite 把 SQL 字符串字面量降级为 `WireType::FixedChar` 的类型细节）。
+
+执行时有个关键顺序：引擎会先把 SQL 里的结构化过滤（比如 `WHERE severity >= 2`）跑完，剩下少量行之后，才在 `ScanProjection` / `ResultOp::Project` 阶段把文本去重打包。接着，它通过一次 HTTP 批请求发给外部推理服务（`VELADB_AI_UDF_URL`，离线环境带确定性回退），结果再写进进程级内容寻址 `SemanticCache`。重复文本和跨查询命中缓存就不必二次付费，这和我在 [SQL × LLM 算子融合文章]({{< relref "2026-11-22-sql-llm-operator-fusion-and-seven-stage-ai-data-pipeline.md" >}}) 里推出来的“先结构化过滤、再批去重、最后缓存复用”顺序正好扣上。
+
+第三块是主从健康感知路由与零 RTT 缓存失效（`BackendRouter.java`）。前端支持动态挂载只读副本，读流量在健康节点间轮询，副本挂掉时自动切回主节点。所有后端响应都会在头里捎带 `X-Vela-Commit-Id`，前端一旦发现版本号推进，立刻把本地元数据和计划缓存作废，省掉了额外的 `/catalog` 轮询往返。
 
 ---
 
 ## 五、端到端实测账本：TPC-H SF1 Oracle 与机制对照实验
 
-架构设计说得再完整，最终都要放在真实硬件和对照组里验色。所有实验均在 **Vela 提交 `684da85`（Release `veladb` + Calcite CBO `FrontendServer`）** 上实测采集，未做任何挑选性隐藏。
+设计讲得再顺，最后都得放到真实硬件和对照组里过秤。下面所有数据都在 Vela 提交 `684da85`（Release `veladb` + Calcite CBO `FrontendServer`）上实测采集，坏结果和好结果一起摊开。
 
 ### 5.1 TPC-H SF1（866 万行）全量 22/22 正确性与同机 DuckDB 对标
 
-我们在同一台 Linux 服务器（Intel Xeon Platinum 8163 @ 2.50 GHz，96 vCPU）上，用 DuckDB 1.1.3 生成 SF=1.0 全部 8 张表（共 `8,661,245` 行），批量导入 VelaDB 并执行 `CHECKPOINT`（导入加落盘耗时 `68.3 s`），随后通过真实服务化链路逐条运行全部 22 条 TPC-H 查询，并将每条输出与同机 DuckDB 1.1.3 做逐行结果核对：
+我在同一台 Linux 服务器（Intel Xeon Platinum 8163 @ 2.50 GHz，96 vCPU）上完成了整套对标测试。先用 DuckDB 1.1.3 生成 SF=1.0 全部 8 张表（共 `8,661,245` 行），批量导入 VelaDB 并执行 `CHECKPOINT`（导入加落盘用时 `68.3 s`）。随后走真实服务化链路逐条跑完 22 条 TPC-H 查询，每一条的输出都和同机 DuckDB 1.1.3 逐行对拍：
 
-- **正确性**：**`22/22` 全量通过**（`timeouts = 0`、`failed = 0`），新加入的直方图/MCV、Feedback CBO、`IntRuntimeFilter` 与解耦服务层未引入任何语义回归。
-- **编译耗时**：首条 `Q01` 承受冷 JVM JIT 与 Calcite 规划器预热，耗时 `2.617 s`；进入稳态后热编译中位数立刻下降 **`74.5×`** 至 **`35.13 ms`**（最快 `Q06` 仅 `19.0 ms`）。
-- **执行耗时与诚实差距**：Vela 22 条总执行耗时 **`33.702 s`**，同机 DuckDB 1.1.3 为 **`1.022 s`**（总体相差 **`32.99×`**）。但拆开逐条分布后，瓶颈呈现出极其尖锐的帕累托集中特征：
+- **正确性**：**`22/22` 全量通过**（`timeouts = 0`、`failed = 0`），新加的直方图/MCV、Feedback CBO、`IntRuntimeFilter` 和解耦服务层没有引入语义回归。
+- **编译耗时**：首条 `Q01` 要扛冷 JVM JIT 和 Calcite 规划器预热，耗时 `2.617 s`。进入稳态后，热编译中位数降了 `74.5×`，落在 **`35.13 ms`**（最快的 `Q06` 只要 `19.0 ms`）。
+- **执行耗时与差距**：Vela 22 条总执行耗时 **`33.702 s`**，同机 DuckDB 1.1.3 只要 **`1.022 s`**，总体慢了 **`32.99×`**。但把 22 条查询逐个摊开看，耗时并不是均匀慢，而是呈现出很尖锐的帕累托集中：
 
 ![Vela 684da85 TPC-H SF1 全量 22/22 实测拆解：前 3 条回退查询占总耗时 67.6%，列式快路径已逼近同机 DuckDB 4–6 倍](/images/diagrams/db-vela-tpch-sf1-pareto-vs-duckdb.svg)
 
@@ -159,11 +173,11 @@ $$p_{\text{fp}} \approx \left(1 - e^{-k m / B}\right)^k$$
 | **中段混合路径（4 条）** | `Q09` (`1.823s`)、`Q20` (`1.454s`)、`Q18` (`1.421s`)、`Q22` (`1.085s`) | `17.2%` (`5.78s`) | 多表字符串 `LIKE`、大基数分组与子查询去相关后仍有行级中转 |
 | **列式/剪枝快路径（15 条）** | `Q11` (`0.072s`, `4.0×`)、`Q10` (`0.524s`, `4.4×`)、`Q07` (`0.245s`, `5.5×`)、`Q16` (`0.329s`, `5.6×`)、`Q03` (`0.230s`, `5.9×`)、`Q08` (`0.234s`, `6.4×`)、`Q06` (`0.094s`) | **`15.3%`** (`5.15s`) | 充分吃到 Chunk ZoneMap、列式 `JoinedTable`、`IntRuntimeFilter` 与向量化聚合，已进入 DuckDB 同机 `4–6.5×` 区间 |
 
-> 注：与项目页记录的此前苹果芯片环境 SF1 耗时（`10.16 s`）相比，本次测量运行在较早代 2.50 GHz Skylake Xeon 主机上，单核 IPC 与内存带宽差异明显；因此我们在同一台机器、同一份数据集上直接与 DuckDB 1.1.3 做同场对照，才能排除硬件噪声，准确识别软件层真正的瓶颈所在。
+> 注：和项目页早先记录的苹果芯片环境 SF1 耗时（`10.16 s`）相比，这次跑在较早代的 2.50 GHz Skylake Xeon 主机上，单核 IPC 和内存带宽差了一截。所以在同一台机器、同一份数据上直接对标 DuckDB 1.1.3，才能把硬件差异剥干净，看准软件层真正的短板。
 
 ### 5.2 M1–M4 与 Agent 原生机制的受控微基准
 
-为了隔离验证每一项新增机制是否真实生效（而非“代码写了但热路径没走到”），我们对 `684da85` 运行了 8 组受控实验（含 3 次预热、11 次中位计时，结果与 `test_platform_e2e.py` 8/8 全通过一致）：
+为了确认每一项新增机制都真的走到了热路径（而不是代码写完了但没触发），我对 `684da85` 跑了 8 组受控微基准。每组做 3 次预热加 11 次取中位数，结果和 `test_platform_e2e.py` 8/8 全通过保持一致：
 
 ![Vela 684da85 M1–M4 与 Agent 原生机制受控微基准：VELACOL1 序列化较 table 快 4.11 倍，四层全链路裁剪率达 66.7% 至 99.9%](/images/diagrams/db-vela-m1-m4-empirical-bench.svg)
 
@@ -182,7 +196,7 @@ $$p_{\text{fp}} \approx \left(1 - e^{-k m / B}\right)^k$$
 
 ## 六、V2 持续演进 Roadmap：从实测瓶颈反推下一阶段里程碑
 
-有了上面那张 TPC-H SF1 帕累托图和微基准账本，下一阶段的 Roadmap 就不再是空泛的功能愿望清单，而是**每一项都有明确物理瓶颈和可量化验收指标（Exit Criteria）的工程任务单**。我们将后续演进拆为三条并行主线，作为未来持续迭代与复盘的活文档基线。
+有了上面那张 TPC-H SF1 帕累托图和 8 组微基准账本，下一阶段的 Roadmap 就不用凭感觉拍脑袋了，每一项都能直接对应到实测瓶颈和可量化验收指标（Exit Criteria）。我把后续计划拆成了三条并行主线，作为接下来持续迭代和复盘的活基线。
 
 ### Track A · 执行内核性能：把 SF1 33.7s 压进 DuckDB 同机 3–5× 区间
 

@@ -1,5 +1,5 @@
 ---
-title: "【行旅】伊比利亚游记: 里斯本、马德里、塞维利亚、巴塞罗那"
+title: "伊比利亚游记：里斯本、马德里、塞维利亚、巴塞罗那"
 date: 2026-10-01T00:00:00+02:00
 lastmod: 2026-10-07T00:00:00+02:00
 slug: "iberian-streets-stones-and-paintings"

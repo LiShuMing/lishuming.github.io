@@ -1,5 +1,5 @@
 ---
-title: "【实验】Personal Knowledge Lab : 本地多模态Context索引系统搭建"
+title: "Personal Knowledge Lab：本地多模态Context索引系统搭建"
 slug: "personal-knowledge-lab-local-multimodal-rag"
 date: 2026-08-22T19:30:00+08:00
 lastmod: 2026-10-08T00:00:00+08:00
